@@ -10,8 +10,10 @@ import {
   Upload,
   Trash2,
   X,
+  ImagePlus,
 } from "lucide-react";
 import {
+  DEFAULT_CATALOGO_MODELOS,
   LOTE_KEYS,
   buildPortfolioItems,
   loadStoredLotes,
@@ -22,7 +24,7 @@ import {
   type LoteKey,
   type StoredLotesMap,
 } from "../data/catalogoCartazes";
-import { resolveCartazUrl } from "../data/cartazUrl";
+import { buildFallbackCartazSvg, resolveCartazUrl } from "../data/cartazUrl";
 
 interface OrderFormData {
   nome: string;
@@ -37,6 +39,7 @@ interface OrderFormData {
 
 interface CatalogoCartazesViewProps {
   onSendOrderToAgent: (orderMessage: string) => void;
+  onCatalogCountChange?: (count: number) => void;
 }
 
 const INITIAL_ORDER: OrderFormData = {
@@ -50,27 +53,75 @@ const INITIAL_ORDER: OrderFormData = {
   prazoDesejado: "",
 };
 
+async function compressImageToJpegDataUrl(file: File, maxDim = 1200): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Não foi possível abrir ${file.name}`));
+      el.src = objectUrl;
+    });
+
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || 800) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || 1000) * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas indisponível.");
+
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function PosterCardVisual({
   modelo,
+  localAssetMap,
+  assetVersion,
   liveOverlay,
   compact = false,
 }: {
   modelo: CatalogoModelo;
+  localAssetMap: Record<string, string>;
+  assetVersion: number;
   liveOverlay?: Partial<OrderFormData>;
   compact?: boolean;
 }) {
-  const [imgState, setImgState] = useState<"loading" | "loaded" | "error">("loading");
-  const imageUrl = /^(https?:|data:)/i.test(modelo.imagePath)
-    ? modelo.imagePath
-    : resolveCartazUrl({
-        fileName: modelo.fileName,
-        assetPath: modelo.imagePath,
-        source: modelo.source,
-      });
+  const { bg, accent, text, muted, frame } = modelo.palette;
+
+  const primaryUrl = useMemo(() => {
+    const localMatch =
+      localAssetMap[modelo.fileName.toLowerCase()] ||
+      localAssetMap[modelo.code.toLowerCase()];
+    if (localMatch) {
+      return `/assets/${encodeURIComponent(localMatch)}?v=${assetVersion}`;
+    }
+
+    return resolveCartazUrl({
+      fileName: modelo.fileName,
+      imagePath: modelo.imagePath,
+      source: modelo.source,
+    });
+  }, [modelo.fileName, modelo.code, modelo.imagePath, modelo.source, localAssetMap, assetVersion]);
+
+  const fallbackSvg = useMemo(
+    () => buildFallbackCartazSvg({ bg, accent, frame }),
+    [bg, accent, frame]
+  );
+
+  const [imgMode, setImgMode] = useState<"loading" | "photo" | "fallback">(
+    primaryUrl ? "loading" : "fallback"
+  );
 
   useEffect(() => {
-    setImgState("loading");
-  }, [imageUrl]);
+    setImgMode(primaryUrl ? "loading" : "fallback");
+  }, [primaryUrl]);
 
   const displayTitle = liveOverlay?.tituloCartaz?.trim() || modelo.tituloModelo;
   const displaySubtitle = liveOverlay?.subtituloTema?.trim() || modelo.subtituloExemplo;
@@ -81,32 +132,40 @@ function PosterCardVisual({
     "Sua Igreja / Local";
   const displayGuests = liveOverlay?.convidados?.trim();
 
-  const { bg, accent, text, muted, frame } = modelo.palette;
+  const imgSrc = imgMode === "fallback" || !primaryUrl ? fallbackSvg : primaryUrl;
 
   return (
     <div
       className="relative w-full h-full flex flex-col justify-between overflow-hidden select-none"
       style={{ backgroundColor: bg, color: text }}
     >
-      {imgState !== "error" && (
-        <img
-          src={imageUrl}
-          alt={`${modelo.tituloModelo} (${modelo.fileName})`}
-          loading="lazy"
-          decoding="async"
-          onLoad={(e) => {
-            if (e.currentTarget.naturalWidth > 0) {
-              setImgState("loaded");
-            } else {
-              setImgState("error");
-            }
-          }}
-          onError={() => setImgState("error")}
-          className={`absolute inset-0 z-20 w-full h-full object-cover transition-opacity duration-200 ${
-            imgState === "loaded" ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
-        />
-      )}
+      <img
+        key={imgSrc}
+        src={imgSrc}
+        alt={`${modelo.tituloModelo} (${modelo.fileName})`}
+        loading="lazy"
+        decoding="async"
+        onLoad={(e) => {
+          if (imgMode === "fallback") return;
+          if (e.currentTarget.naturalWidth > 0) {
+            setImgMode("photo");
+          } else {
+            setImgMode("fallback");
+          }
+        }}
+        onError={() => {
+          if (imgMode !== "fallback") {
+            setImgMode("fallback");
+          }
+        }}
+        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+          imgMode === "photo"
+            ? "z-20 opacity-100"
+            : imgMode === "fallback"
+              ? "z-0 opacity-100"
+              : "z-20 opacity-0 pointer-events-none"
+        }`}
+      />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-3 rounded-lg border"
@@ -211,7 +270,10 @@ function PosterCardVisual({
   );
 }
 
-export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesViewProps) {
+export function CatalogoCartazesView({
+  onSendOrderToAgent,
+  onCatalogCountChange,
+}: CatalogoCartazesViewProps) {
   const [storedLotes, setStoredLotes] = useState<StoredLotesMap>(loadStoredLotes);
   const [showLotesPanel, setShowLotesPanel] = useState(false);
   const [targetLoteKey, setTargetLoteKey] = useState<LoteKey>("LOTE_01_ITEMS");
@@ -219,7 +281,22 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchSuccess, setBatchSuccess] = useState<string | null>(null);
 
+  const [localAssets, setLocalAssets] = useState<string[]>([]);
+  const [assetVersion, setAssetVersion] = useState(1);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+
   const portfolio = useMemo(() => buildPortfolioItems(storedLotes), [storedLotes]);
+
+  const localAssetMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const file of localAssets) {
+      map[file.toLowerCase()] = file;
+      const baseNoExt = file.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+      if (!map[baseNoExt]) map[baseNoExt] = file;
+    }
+    return map;
+  }, [localAssets]);
 
   const [selectedTema, setSelectedTema] = useState<CatalogoTema>("Todos");
   const [searchTerm, setSearchTerm] = useState("");
@@ -230,7 +307,22 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
 
   const trackRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryUploadRef = useRef<HTMLInputElement>(null);
+  const singlePhotoUploadRef = useRef<HTMLInputElement>(null);
   const dragState = useRef({ isDown: false, startX: 0, scrollLeft: 0, moved: false });
+
+  useEffect(() => {
+    fetch("/api/assets/list")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.files)) {
+          setLocalAssets(data.files);
+        }
+      })
+      .catch(() => {
+        // ignore offline check
+      });
+  }, []);
 
   useEffect(() => {
     saveStoredLotes(storedLotes);
@@ -239,7 +331,8 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
   useEffect(() => {
     (window as unknown as { PORTFOLIO_ITEMS?: CatalogoModelo[] }).PORTFOLIO_ITEMS =
       portfolio.items;
-  }, [portfolio.items]);
+    onCatalogCountChange?.(portfolio.items.length);
+  }, [portfolio.items, onCatalogCountChange]);
 
   const selectedModelo = useMemo(
     () =>
@@ -370,10 +463,137 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
     });
   };
 
+  const handleUploadGalleryPhotos = async (
+    files: FileList | null,
+    targetModelOverride?: CatalogoModelo
+  ) => {
+    if (!files || files.length === 0) return;
+    setIsUploadingImages(true);
+    setUploadStatus(null);
+    setBatchError(null);
+
+    try {
+      const fileArray = Array.from(files);
+      const zipFiles = fileArray.filter((f) => /\.zip$/i.test(f.name));
+      const imageFiles = fileArray.filter(
+        (f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name)
+      );
+
+      if (zipFiles.length === 0 && imageFiles.length === 0) {
+        setUploadStatus("Escolha fotos da sua galeria (.jpg, .png, .webp) ou um arquivo .zip.");
+        return;
+      }
+
+      let savedTotal = 0;
+      let latestList = localAssets;
+
+      for (const zipFile of zipFiles) {
+        setUploadStatus(`Extraindo ${zipFile.name}...`);
+        const res = await fetch("/api/assets/upload-zip", {
+          method: "POST",
+          headers: { "Content-Type": "application/zip" },
+          body: zipFile,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Erro ao extrair ZIP de cartazes.");
+        }
+        savedTotal += Array.isArray(data.saved) ? data.saved.length : 0;
+        if (Array.isArray(data.files)) {
+          latestList = data.files;
+        }
+      }
+
+      if (imageFiles.length > 0) {
+        const occupiedCodes = new Set(
+          latestList.map((f) => f.replace(/\.[a-z0-9]+$/i, "").toLowerCase())
+        );
+
+        const nextFreeModelCode = (): string => {
+          for (const item of portfolio.items) {
+            const key = item.code.toLowerCase();
+            if (!occupiedCodes.has(key)) {
+              occupiedCodes.add(key);
+              return item.code;
+            }
+          }
+          const nextIdx = occupiedCodes.size + 1;
+          const fallbackCode = `reino_${String(nextIdx).padStart(3, "0")}`;
+          occupiedCodes.add(fallbackCode);
+          return fallbackCode;
+        };
+
+        const prepared: Array<{ fileName: string; dataUrl: string }> = [];
+        for (let i = 0; i < imageFiles.length; i += 1) {
+          const file = imageFiles[i];
+          setUploadStatus(`Preparando foto ${i + 1} de ${imageFiles.length}...`);
+          const dataUrl = await compressImageToJpegDataUrl(file);
+
+          let targetCode: string;
+          if (targetModelOverride && i === 0) {
+            targetCode = targetModelOverride.code;
+          } else {
+            const base = file.name.replace(/\.[a-z0-9]+$/i, "").trim();
+            if (/^reino_\d+$/i.test(base)) {
+              targetCode = `reino_${String(Number(base.match(/\d+/)![0])).padStart(3, "0")}`;
+              occupiedCodes.add(targetCode.toLowerCase());
+            } else if (/^\d{1,3}$/.test(base)) {
+              targetCode = `reino_${String(Number(base)).padStart(3, "0")}`;
+              occupiedCodes.add(targetCode.toLowerCase());
+            } else {
+              targetCode = nextFreeModelCode();
+            }
+          }
+
+          prepared.push({ fileName: `${targetCode}.jpg`, dataUrl });
+        }
+
+        const chunkSize = 5;
+        for (let i = 0; i < prepared.length; i += chunkSize) {
+          const chunk = prepared.slice(i, i + chunkSize);
+          setUploadStatus(
+            `Salvando cartazes (${Math.min(i + chunk.length, prepared.length)}/${prepared.length})...`
+          );
+          const res = await fetch("/api/assets/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ files: chunk }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || "Erro ao salvar fotos.");
+          }
+          savedTotal += Array.isArray(data.saved) ? data.saved.length : chunk.length;
+          if (Array.isArray(data.files)) {
+            latestList = data.files;
+          }
+        }
+      }
+
+      setLocalAssets(latestList);
+      setAssetVersion((v) => v + 1);
+      setUploadStatus(
+        targetModelOverride
+          ? `Foto do modelo ${targetModelOverride.fileName} atualizada com sucesso!`
+          : `${savedTotal} ${savedTotal === 1 ? "cartaz salvo" : "cartazes salvos"}! Já estão aparecendo na vitrine.`
+      );
+    } catch (err) {
+      setUploadStatus(
+        err instanceof Error ? err.message : "Não foi possível enviar as fotos agora."
+      );
+    } finally {
+      setIsUploadingImages(false);
+      if (galleryUploadRef.current) galleryUploadRef.current.value = "";
+      if (singlePhotoUploadRef.current) singlePhotoUploadRef.current.value = "";
+    }
+  };
+
   const handleClearAllLotes = () => {
     setStoredLotes({});
     setSelectedTema("Todos");
-    setBatchSuccess("Lotes removidos. Coleção padrão de 100 modelos restaurada.");
+    setBatchSuccess(
+      `Lotes removidos. Coleção padrão de ${DEFAULT_CATALOGO_MODELOS.length} modelos restaurada.`
+    );
     setBatchError(null);
   };
 
@@ -420,7 +640,8 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
         {/* Editorial Intro */}
         <section className="text-center max-w-2xl mx-auto space-y-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-500">
-            {portfolio.items.length} modelos prontos · Modo só alterar dados
+            {portfolio.items.length}{" "}
+            {portfolio.items.length === 1 ? "modelo pronto" : "modelos prontos"} · Modo só alterar dados
           </p>
           <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-neutral-900 text-balance">
             Escolha seu modelo pronto
@@ -429,6 +650,50 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
             Puxe para o lado entre os modelos da coleção, selecione a arte e envie os dados direto
             para o atendimento da Reino Design. Sem inventar arte do zero e sem prazo forçado.
           </p>
+
+          {/* One-click Gallery Uploader (any filename, no renaming needed) */}
+          <div className="pt-2">
+            <input
+              ref={galleryUploadRef}
+              type="file"
+              accept="image/*,.zip,application/zip"
+              multiple
+              onChange={(e) => handleUploadGalleryPhotos(e.target.files)}
+              className="hidden"
+            />
+            <div className="inline-flex flex-col sm:flex-row items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 shadow-xs">
+              <button
+                type="button"
+                onClick={() => galleryUploadRef.current?.click()}
+                disabled={isUploadingImages}
+                className="inline-flex items-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 px-4 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ImagePlus className="h-4 w-4 text-[#D4AF37]" />
+                {isUploadingImages
+                  ? "Salvando fotos..."
+                  : localAssets.length > 0
+                    ? `Adicionar mais fotos (${localAssets.length} carregados)`
+                    : "Escolher fotos da galeria"}
+              </button>
+              <span className="text-xs text-neutral-500 text-center sm:text-left">
+                Pode escolher qualquer foto do celular ou PC — não precisa renomear.
+              </span>
+            </div>
+          </div>
+
+          {uploadStatus && (
+            <div className="inline-flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-900">
+              <span>{uploadStatus}</span>
+              <button
+                type="button"
+                onClick={() => setUploadStatus(null)}
+                aria-label="Fechar aviso"
+                className="text-emerald-700 hover:text-emerald-950"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Filters + Search + Lotes 01-12 Toggle */}
@@ -482,11 +747,14 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" />
-                {loadedLotesCount > 0 ? `Lotes (${loadedLotesCount}/12)` : "Lotes 01–12"}
+                {loadedLotesCount > 0
+                  ? `Lotes (${loadedLotesCount}/${LOTE_KEYS.length} · ${portfolio.items.length})`
+                  : `Lotes (${portfolio.items.length})`}
               </button>
 
               <span className="text-xs font-mono tabular-nums text-neutral-500 whitespace-nowrap">
-                {filteredModelos.length} {filteredModelos.length === 1 ? "modelo" : "modelos"}
+                {filteredModelos.length} de {portfolio.items.length}{" "}
+                {portfolio.items.length === 1 ? "modelo" : "modelos"}
               </span>
             </div>
           </div>
@@ -497,7 +765,8 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-semibold text-neutral-900">
-                    Carregador de lotes (<code className="font-mono text-xs">PORTFOLIO_ITEMS</code> · LOTE_01 a LOTE_12)
+                    Carregador de lotes (<code className="font-mono text-xs">PORTFOLIO_ITEMS</code> ·{" "}
+                    {portfolio.items.length} {portfolio.items.length === 1 ? "item" : "itens"})
                   </h2>
                   <p className="text-xs text-neutral-500 mt-0.5">
                     Importe arquivos <code className="font-mono">.js</code> ou{" "}
@@ -600,7 +869,7 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
                       className="w-full inline-flex items-center justify-center gap-1.5 text-[11px] font-medium text-neutral-500 hover:text-red-600 py-1 cursor-pointer"
                     >
                       <Trash2 className="h-3 w-3" />
-                      Limpar lotes e voltar aos 100 padrão
+                      Limpar lotes e voltar aos {DEFAULT_CATALOGO_MODELOS.length} padrão
                     </button>
                   )}
                 </div>
@@ -648,7 +917,12 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
                       }`}
                     >
                       <div className="aspect-[4/5] w-full overflow-hidden bg-neutral-100">
-                        <PosterCardVisual modelo={modelo} compact />
+                        <PosterCardVisual
+                          modelo={modelo}
+                          localAssetMap={localAssetMap}
+                          assetVersion={assetVersion}
+                          compact
+                        />
                       </div>
                       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white">
                         <div className="min-w-0">
@@ -719,14 +993,35 @@ export function CatalogoCartazesView({ onSendOrderToAgent }: CatalogoCartazesVie
               <PosterCardVisual
                 key={selectedModelo.id}
                 modelo={selectedModelo}
+                localAssetMap={localAssetMap}
+                assetVersion={assetVersion}
                 liveOverlay={form}
               />
             </div>
 
+            <div className="flex justify-center">
+              <input
+                ref={singlePhotoUploadRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleUploadGalleryPhotos(e.target.files, selectedModelo)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => singlePhotoUploadRef.current?.click()}
+                disabled={isUploadingImages}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white hover:border-neutral-400 px-3 py-1.5 text-xs font-medium text-neutral-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <ImagePlus className="h-3.5 w-3.5 text-neutral-600" />
+                Trocar foto deste cartaz
+              </button>
+            </div>
+
             <p className="text-[11px] text-center text-neutral-500 leading-relaxed max-w-sm mx-auto">
               Compatível com <code className="font-mono text-neutral-700">LOTE_01_ITEMS</code> até{" "}
-              <code className="font-mono text-neutral-700">LOTE_12_ITEMS</code> e imagens em{" "}
-              <code className="font-mono text-neutral-700">public/assets/</code>.
+              <code className="font-mono text-neutral-700">LOTE_12_ITEMS</code> com fonte única via{" "}
+              <code className="font-mono text-neutral-700">cartazUrl.ts</code>.
             </p>
           </div>
 

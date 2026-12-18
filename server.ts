@@ -180,7 +180,159 @@ async function createInteractionWithFallback<T>(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  const publicAssetsDir = path.resolve(__dirname, "public", "assets");
+  fs.mkdirSync(publicAssetsDir, { recursive: true });
+
+  app.use("/assets", express.static(publicAssetsDir));
+  app.use((req, res, next) => {
+    if (req.path === "/api/assets/upload" || req.path === "/api/assets/upload-zip") {
+      next();
+      return;
+    }
+    express.json({ limit: "1mb" })(req, res, next);
+  });
+
+  app.get("/api/assets/list", (_req, res) => {
+    try {
+      const files = fs
+        .readdirSync(publicAssetsDir, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isFile() && /\.(jpe?g|png|webp)$/i.test(entry.name)
+        )
+        .map((entry) => entry.name)
+        .sort();
+      res.json({ files });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Erro ao listar imagens.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/assets/upload", express.json({ limit: "30mb" }), (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        files?: Array<{ fileName?: string; dataUrl?: string }>;
+      };
+      const items = Array.isArray(body.files) ? body.files : [];
+      if (items.length === 0) {
+        res.status(400).json({ error: "Nenhuma imagem enviada." });
+        return;
+      }
+
+      const saved: string[] = [];
+      for (const item of items.slice(0, 25)) {
+        const rawName = typeof item.fileName === "string" ? path.basename(item.fileName.trim()) : "";
+        const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_");
+        if (!safeName || !/\.(jpe?g|png|webp)$/i.test(safeName)) continue;
+
+        const dataUrl = typeof item.dataUrl === "string" ? item.dataUrl : "";
+        const match = dataUrl.match(/^data:image\/(?:jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) continue;
+
+        const targetPath = path.resolve(publicAssetsDir, safeName);
+        if (!targetPath.startsWith(publicAssetsDir + path.sep)) continue;
+
+        const buffer = Buffer.from(match[1], "base64");
+        if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) continue;
+
+        fs.writeFileSync(targetPath, buffer);
+        saved.push(safeName);
+      }
+
+      const allFiles = fs
+        .readdirSync(publicAssetsDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.(jpe?g|png|webp)$/i.test(entry.name))
+        .map((entry) => entry.name)
+        .sort();
+
+      res.json({ saved, files: allFiles });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Erro ao salvar imagens dos cartazes.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post(
+    "/api/assets/upload-zip",
+    express.raw({ type: ["application/zip", "application/octet-stream", "application/x-zip-compressed"], limit: "150mb" }),
+    async (req, res) => {
+      try {
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: "Arquivo ZIP vazio ou inválido." });
+          return;
+        }
+
+        const zip = await JSZip.loadAsync(req.body);
+        const existingFiles = fs
+          .readdirSync(publicAssetsDir, { withFileTypes: true })
+          .filter((e) => e.isFile() && /\.(jpe?g|png|webp)$/i.test(e.name))
+          .map((e) => e.name);
+
+        const occupiedNumbers = new Set<number>();
+        for (const existing of existingFiles) {
+          const m = existing.match(/(\d+)/);
+          if (m) occupiedNumbers.add(Number(m[1]));
+        }
+        let nextAutoSlot = 1;
+        const takeNextSlot = () => {
+          while (occupiedNumbers.has(nextAutoSlot)) nextAutoSlot += 1;
+          occupiedNumbers.add(nextAutoSlot);
+          return nextAutoSlot;
+        };
+
+        const entries = Object.values(zip.files)
+          .filter(
+            (entry) =>
+              !entry.dir &&
+              !entry.name.startsWith("__MACOSX/") &&
+              !path.basename(entry.name).startsWith(".") &&
+              /\.(jpe?g|png|webp)$/i.test(entry.name)
+          )
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+        const saved: string[] = [];
+        for (const entry of entries.slice(0, 200)) {
+          const rawName = path.basename(entry.name);
+          const extMatch = rawName.match(/\.(jpe?g|png|webp)$/i);
+          const ext = extMatch ? extMatch[0].toLowerCase() : ".jpg";
+          const base = rawName.replace(/\.[a-z0-9]+$/i, "").trim();
+
+          let targetName: string;
+          if (/^reino_\d+$/i.test(base)) {
+            const num = Number(base.match(/\d+/)![0]);
+            targetName = `reino_${String(num).padStart(3, "0")}${ext}`;
+          } else if (/^\d{1,3}$/.test(base)) {
+            targetName = `reino_${String(Number(base)).padStart(3, "0")}${ext}`;
+          } else {
+            const slot = takeNextSlot();
+            targetName = `reino_${String(slot).padStart(3, "0")}${ext}`;
+          }
+
+          const safeName = targetName.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const targetPath = path.resolve(publicAssetsDir, safeName);
+          if (!targetPath.startsWith(publicAssetsDir + path.sep)) continue;
+
+          const buffer = await entry.async("nodebuffer");
+          if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) continue;
+
+          fs.writeFileSync(targetPath, buffer);
+          saved.push(safeName);
+        }
+
+        const allFiles = fs
+          .readdirSync(publicAssetsDir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && /\.(jpe?g|png|webp)$/i.test(entry.name))
+          .map((entry) => entry.name)
+          .sort();
+
+        res.json({ saved, files: allFiles });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Erro ao extrair ZIP de cartazes.";
+        res.status(500).json({ error: message });
+      }
+    }
+  );
 
   app.post("/api/vendedor/chat", async (req, res) => {
     try {
@@ -653,6 +805,17 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
       };
 
       addDirRecursive("src");
+
+      if (fs.existsSync(publicAssetsDir)) {
+        for (const entry of fs.readdirSync(publicAssetsDir, { withFileTypes: true })) {
+          if (entry.isFile() && /\.(jpe?g|png|webp)$/i.test(entry.name)) {
+            zip.file(
+              path.posix.join("public/assets", entry.name),
+              fs.readFileSync(path.join(publicAssetsDir, entry.name))
+            );
+          }
+        }
+      }
 
       zip.file(
         "README.md",

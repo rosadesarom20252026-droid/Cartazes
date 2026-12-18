@@ -13,6 +13,7 @@ import {
   Copy,
 } from "lucide-react";
 import type { AgenteConfig, ChatMessage } from "../types";
+import { buildPortfolioItems, loadStoredLotes } from "../data/catalogoCartazes";
 import { CatalogoCartazesView } from "./CatalogoCartazesView";
 
 interface SpeechRecognitionEventLike {
@@ -79,6 +80,9 @@ export function VitrineReinoView({
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pixCopied, setPixCopied] = useState(false);
+  const [catalogoCount, setCatalogoCount] = useState<number>(
+    () => buildPortfolioItems(loadStoredLotes()).items.length
+  );
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef<string>("");
@@ -206,7 +210,6 @@ export function VitrineReinoView({
   };
 
   const openReinoAtendimentoTab = () => {
-    setActiveNav("orbital");
     setDrawerOpen(true);
     setVoiceNotice(null);
     setTimeout(() => inputRef.current?.focus(), 280);
@@ -245,7 +248,7 @@ export function VitrineReinoView({
     <div className="reino-obsidian-bg min-h-dvh h-dvh w-screen flex flex-col text-[#F5F7FA] overflow-hidden relative">
       {/* 3-Zone Top Header */}
       <header className="h-16 border-b border-white/10 bg-[#0B0D14]/70 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between gap-6 shrink-0 z-10">
-        {/* Left: Brand Wordmark */}
+        {/* Left: Brand Wordmark (returns to Orbital Vendedor home) */}
         <button
           type="button"
           onClick={() => setActiveNav("orbital")}
@@ -266,17 +269,6 @@ export function VitrineReinoView({
         >
           <button
             type="button"
-            onClick={() => setActiveNav("orbital")}
-            className={`whitespace-nowrap shrink-0 py-1.5 border-b transition-colors cursor-pointer ${
-              activeNav === "orbital"
-                ? "text-[#D4AF37] border-[#D4AF37]"
-                : "text-[#9CA3AF] border-transparent hover:text-white"
-            }`}
-          >
-            Atendimento
-          </button>
-          <button
-            type="button"
             onClick={() => setActiveNav("catalogo")}
             className={`whitespace-nowrap shrink-0 py-1.5 border-b transition-colors cursor-pointer ${
               activeNav === "catalogo"
@@ -284,7 +276,7 @@ export function VitrineReinoView({
                 : "text-[#9CA3AF] border-transparent hover:text-white"
             }`}
           >
-            Catálogo (100 modelos)
+            Catálogo ({catalogoCount} {catalogoCount === 1 ? "modelo" : "modelos"})
           </button>
           <button
             type="button"
@@ -330,21 +322,12 @@ export function VitrineReinoView({
       <div className="flex md:hidden items-center justify-start sm:justify-center gap-5 px-5 py-2.5 border-b border-white/8 text-xs font-medium overflow-x-auto shrink-0 z-10">
         <button
           type="button"
-          onClick={() => setActiveNav("orbital")}
-          className={`whitespace-nowrap shrink-0 ${
-            activeNav === "orbital" ? "text-[#D4AF37] font-semibold" : "text-[#9CA3AF]"
-          }`}
-        >
-          Atendimento
-        </button>
-        <button
-          type="button"
           onClick={() => setActiveNav("catalogo")}
           className={`whitespace-nowrap shrink-0 ${
             activeNav === "catalogo" ? "text-[#D4AF37] font-semibold" : "text-[#9CA3AF]"
           }`}
         >
-          Catálogo (100)
+          Catálogo ({catalogoCount})
         </button>
         <button
           type="button"
@@ -378,7 +361,10 @@ export function VitrineReinoView({
         }`}
       >
         {activeNav === "catalogo" ? (
-          <CatalogoCartazesView onSendOrderToAgent={handleOrderFromCatalog} />
+          <CatalogoCartazesView
+            onSendOrderToAgent={handleOrderFromCatalog}
+            onCatalogCountChange={setCatalogoCount}
+          />
         ) : activeNav === "preco-pix" ? (
           <div className="w-full max-w-md py-8 space-y-4">
             <section
@@ -555,22 +541,25 @@ export function VitrineReinoView({
               className="mt-5 inline-flex items-center gap-2 text-xs font-medium text-[#D4AF37]/90 hover:text-[#D4AF37] transition-colors cursor-pointer"
             >
               <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-              <span>Explorar vitrine com 100 cartazes prontos · Modo só alterar dados</span>
+              <span>
+                Explorar vitrine com {catalogoCount}{" "}
+                {catalogoCount === 1 ? "cartaz pronto" : "cartazes prontos"} · Modo só alterar dados
+              </span>
               <ArrowRight className="h-3.5 w-3.5 shrink-0" />
             </button>
           </div>
         )}
       </main>
 
-      {/* Floating Quick-Open Chat Button while browsing the Catalog */}
-      {activeNav === "catalogo" && !drawerOpen && (
+      {/* Floating Quick-Open Chat Button ("Falar com a Reino") on Catalog / Pix / Coming Soon views */}
+      {activeNav !== "orbital" && !drawerOpen && (
         <button
           type="button"
           onClick={() => openChat("texto")}
           className="fixed bottom-12 right-5 z-20 inline-flex items-center gap-2 rounded-xl bg-[#0B0D14] border border-[#D4AF37]/50 px-4 py-2.5 text-xs font-semibold text-white shadow-xl hover:border-[#D4AF37] transition-all cursor-pointer"
         >
           <MessageSquare className="h-3.5 w-3.5 text-[#D4AF37]" />
-          {hasConversation ? `Atendimento (${messages.length})` : "Falar com a Reino"}
+          {hasConversation ? `Falar com a Reino (${messages.length})` : "Falar com a Reino"}
         </button>
       )}
 
