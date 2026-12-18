@@ -1,4 +1,5 @@
 import type { CartazImageSource } from "./cartazUrl";
+import { DRIVE_POSTER_URLS } from "./drivePosters";
 
 export type CatalogoTema = string;
 
@@ -255,22 +256,23 @@ const ORDERED_THEMES = [
   "Infantil",
 ];
 
-export const DEFAULT_CATALOGO_MODELOS: CatalogoModelo[] = Array.from({ length: 100 }, (_, idx) => {
+export const DEFAULT_CATALOGO_MODELOS: CatalogoModelo[] = DRIVE_POSTER_URLS.map((driveUrl, idx) => {
   const num = idx + 1;
-  const padded = String(num).padStart(3, "0");
+  const padded = String(num).padStart(2, "0");
+  const padded3 = String(num).padStart(3, "0");
   const tema = ORDERED_THEMES[idx % ORDERED_THEMES.length];
   const cfg = THEME_CONFIG[tema];
   const tierIdx = Math.floor(idx / ORDERED_THEMES.length);
 
   return {
-    id: `reino_${padded}`,
+    id: `reino_${padded3}`,
     numericId: num,
-    code: `reino_${padded}`,
-    fileName: `reino_${padded}.jpg`,
-    imagePath: `/assets/reino_${padded}.jpg`,
+    code: `reino_${padded3}`,
+    fileName: `reino_${padded3}.jpg`,
+    imagePath: driveUrl,
     tema,
-    tituloModelo: cfg.titles[tierIdx % cfg.titles.length],
-    subtituloExemplo: cfg.subtitles[tierIdx % cfg.subtitles.length],
+    tituloModelo: `Modelo ${padded}`,
+    subtituloExemplo: "",
     layoutVariant: (num % 4) as 0 | 1 | 2 | 3,
     palette: cfg.palettes[tierIdx % cfg.palettes.length],
   };

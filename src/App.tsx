@@ -90,7 +90,18 @@ function loadAgenteConfig(): AgenteConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AgenteConfig>;
       if (parsed && parsed.marca && parsed.api && parsed.cartucho) {
-        return parsed as AgenteConfig;
+        const storedPix = (parsed.marca.pix_chave || "").trim();
+        return {
+          ...parsed,
+          marca: {
+            ...DEFAULT_AGENTE_CONFIG.marca,
+            ...parsed.marca,
+            pix_chave:
+              !storedPix || storedPix === "SUA-CHAVE-PIX-AQUI"
+                ? DEFAULT_AGENTE_CONFIG.marca.pix_chave
+                : storedPix,
+          },
+        } as AgenteConfig;
       }
     }
     const winCfg = (window as unknown as { AGENTE_CONFIG?: Partial<AgenteConfig> })

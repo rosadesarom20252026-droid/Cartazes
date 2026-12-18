@@ -257,7 +257,7 @@ export const DEFAULT_AGENTE_CONFIG: AgenteConfig = {
       "Oi, você está na Reino. Você pode tanto falar por texto ou pode dar um oi, falando o seu pedido que nós vamos lhe responder e tratar de uma forma mais prática e humanizada.",
     rodape: "Seg a Sex · 9h às 18h · Atendimento humanizado",
     abas_em_breve: ["Vídeos · em breve", "Cursos · em breve"],
-    pix_chave: "SUA-CHAVE-PIX-AQUI",
+    pix_chave: "51996007496",
     preco_cartaz_pix: "R$ 115,00 no Pix",
   },
   api: {

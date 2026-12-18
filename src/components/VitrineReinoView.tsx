@@ -13,7 +13,7 @@ import {
   Copy,
 } from "lucide-react";
 import type { AgenteConfig, ChatMessage } from "../types";
-import { buildPortfolioItems, loadStoredLotes } from "../data/catalogoCartazes";
+import { DEFAULT_CATALOGO_MODELOS } from "../data/catalogoCartazes";
 import { CatalogoCartazesView } from "./CatalogoCartazesView";
 
 interface SpeechRecognitionEventLike {
@@ -80,9 +80,7 @@ export function VitrineReinoView({
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pixCopied, setPixCopied] = useState(false);
-  const [catalogoCount, setCatalogoCount] = useState<number>(
-    () => buildPortfolioItems(loadStoredLotes()).items.length
-  );
+  const [catalogoCount, setCatalogoCount] = useState<number>(DEFAULT_CATALOGO_MODELOS.length);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef<string>("");
@@ -215,7 +213,9 @@ export function VitrineReinoView({
     setTimeout(() => inputRef.current?.focus(), 280);
   };
 
-  const pixKeyValue = (agenteConfig.marca.pix_chave || "SUA-CHAVE-PIX-AQUI").trim();
+  const rawPixKey = (agenteConfig.marca.pix_chave || "").trim();
+  const pixKeyValue =
+    !rawPixKey || rawPixKey === "SUA-CHAVE-PIX-AQUI" ? "51996007496" : rawPixKey;
   const precoCartazPix = (agenteConfig.marca.preco_cartaz_pix || "R$ 115,00 no Pix").trim();
 
   const handleCopyPix = async () => {
