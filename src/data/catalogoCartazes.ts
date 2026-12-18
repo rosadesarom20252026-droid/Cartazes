@@ -1,3 +1,5 @@
+import type { CartazImageSource } from "./cartazUrl";
+
 export type CatalogoTema = string;
 
 export interface PosterPalette {
@@ -14,6 +16,7 @@ export interface CatalogoModelo {
   code: string;
   fileName: string;
   imagePath: string;
+  source?: CartazImageSource;
   tema: string;
   tituloModelo: string;
   subtituloExemplo: string;
@@ -33,6 +36,7 @@ export interface RawPortfolioItem {
   src?: string;
   url?: string;
   imagePath?: string;
+  source?: CartazImageSource;
   thumb?: string;
   tema?: string;
   categoria?: string;
@@ -336,6 +340,7 @@ function normalizeRawItem(
     code,
     fileName,
     imagePath,
+    source: item.source,
     tema,
     tituloModelo,
     subtituloExemplo,

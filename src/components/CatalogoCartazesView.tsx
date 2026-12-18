@@ -22,6 +22,7 @@ import {
   type LoteKey,
   type StoredLotesMap,
 } from "../data/catalogoCartazes";
+import { resolveCartazUrl } from "../data/cartazUrl";
 
 interface OrderFormData {
   nome: string;
@@ -59,10 +60,17 @@ function PosterCardVisual({
   compact?: boolean;
 }) {
   const [imgState, setImgState] = useState<"loading" | "loaded" | "error">("loading");
+  const imageUrl = /^(https?:|data:)/i.test(modelo.imagePath)
+    ? modelo.imagePath
+    : resolveCartazUrl({
+        fileName: modelo.fileName,
+        assetPath: modelo.imagePath,
+        source: modelo.source,
+      });
 
   useEffect(() => {
     setImgState("loading");
-  }, [modelo.imagePath]);
+  }, [imageUrl]);
 
   const displayTitle = liveOverlay?.tituloCartaz?.trim() || modelo.tituloModelo;
   const displaySubtitle = liveOverlay?.subtituloTema?.trim() || modelo.subtituloExemplo;
@@ -82,7 +90,7 @@ function PosterCardVisual({
     >
       {imgState !== "error" && (
         <img
-          src={modelo.imagePath}
+          src={imageUrl}
           alt={`${modelo.tituloModelo} (${modelo.fileName})`}
           loading="lazy"
           decoding="async"
