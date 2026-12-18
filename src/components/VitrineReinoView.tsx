@@ -11,8 +11,11 @@ import {
   LayoutGrid,
   Check,
   Copy,
+  Volume2,
+  VolumeX,
+  ExternalLink,
 } from "lucide-react";
-import type { AgenteConfig, ChatMessage } from "../types";
+import type { AgentTurnResult, AgenteConfig, ChatMessage } from "../types";
 import { DEFAULT_CATALOGO_MODELOS } from "../data/catalogoCartazes";
 import { CatalogoCartazesView } from "./CatalogoCartazesView";
 
@@ -51,6 +54,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
 interface VitrineReinoViewProps {
   agenteConfig: AgenteConfig;
   messages: ChatMessage[];
+  lastTurn: AgentTurnResult | null;
   isThinking: boolean;
   pausedForHuman: boolean;
   conversationClosed: boolean;
@@ -63,9 +67,23 @@ interface VitrineReinoViewProps {
 const WELCOME_GREETING =
   "Oi! Pode me dizer o que você precisa criar ou ajustar hoje (cartaz, identidade, edição ou campanha) que eu já encaminho o diagnóstico certinho.";
 
+const WHATSAPP_NUMBER_E164 = "5551996007496";
+
+function pickPtBrVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  return (
+    voices.find((v) => v.lang.toLowerCase() === "pt-br") ||
+    voices.find((v) => v.lang.toLowerCase().startsWith("pt")) ||
+    null
+  );
+}
+
 export function VitrineReinoView({
   agenteConfig,
   messages,
+  lastTurn,
   isThinking,
   pausedForHuman,
   conversationClosed,
@@ -78,24 +96,66 @@ export function VitrineReinoView({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pixCopied, setPixCopied] = useState(false);
   const [catalogoCount, setCatalogoCount] = useState<number>(DEFAULT_CATALOGO_MODELOS.length);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef<string>("");
+  const spokenIdsRef = useRef<Set<string>>(new Set());
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const speechSupported = Boolean(getSpeechRecognitionCtor());
+  const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+
+  const stopSpeechOutput = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+  };
 
   useEffect(() => {
     if (drawerOpen) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, isThinking, isListening, drawerOpen]);
+  }, [messages, isThinking, isListening, drawerOpen, lastTurn]);
+
+  useEffect(() => {
+    if (messages.length === 0) {
+      spokenIdsRef.current.clear();
+      stopSpeechOutput();
+      return;
+    }
+    if (!voiceReplyEnabled || !drawerOpen || !ttsSupported) return;
+
+    const newAgentMsgs = messages.filter(
+      (m) => m.sender === "agent" && !spokenIdsRef.current.has(m.id)
+    );
+    if (newAgentMsgs.length === 0) return;
+
+    const ptVoice = pickPtBrVoice();
+    for (const msg of newAgentMsgs) {
+      spokenIdsRef.current.add(msg.id);
+      try {
+        const utterance = new SpeechSynthesisUtterance(msg.text);
+        utterance.lang = "pt-BR";
+        utterance.rate = 1.03;
+        if (ptVoice) utterance.voice = ptVoice;
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // ignore speech synthesis restrictions
+      }
+    }
+  }, [messages, voiceReplyEnabled, drawerOpen, ttsSupported]);
 
   useEffect(() => {
     return () => {
+      stopSpeechOutput();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -120,6 +180,7 @@ export function VitrineReinoView({
 
   const startVoiceCapture = (autoSendOnFinish: boolean) => {
     setVoiceNotice(null);
+    stopSpeechOutput();
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
@@ -193,10 +254,29 @@ export function VitrineReinoView({
     setDrawerOpen(true);
     setVoiceNotice(null);
     if (mode === "voz") {
+      // Mark existing messages as already read so only fresh replies are spoken
+      messages.forEach((m) => {
+        if (m.sender === "agent") spokenIdsRef.current.add(m.id);
+      });
+      setVoiceReplyEnabled(true);
       startVoiceCapture(true);
     } else {
       setTimeout(() => inputRef.current?.focus(), 280);
     }
+  };
+
+  const toggleVoiceReply = () => {
+    setVoiceReplyEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopSpeechOutput();
+      } else {
+        messages.forEach((m) => {
+          if (m.sender === "agent") spokenIdsRef.current.add(m.id);
+        });
+      }
+      return next;
+    });
   };
 
   const handleOrderFromCatalog = (orderMessage: string) => {
@@ -226,6 +306,7 @@ export function VitrineReinoView({
 
   const closeChat = () => {
     if (isListening) stopVoice();
+    stopSpeechOutput();
     setDrawerOpen(false);
   };
 
@@ -234,6 +315,7 @@ export function VitrineReinoView({
     const trimmed = input.trim();
     if (!trimmed || isThinking || conversationClosed) return;
     if (isListening) stopVoice();
+    stopSpeechOutput();
     setInput("");
     setVoiceNotice(null);
     onSendMessage(trimmed);
@@ -243,6 +325,42 @@ export function VitrineReinoView({
     typeof activeNav === "number" ? agenteConfig.marca.abas_em_breve[activeNav] : null;
   const hasConversation = messages.length > 0;
   const orbitActive = isListening || isThinking;
+
+  const isClosingReady =
+    pausedForHuman ||
+    lastTurn?.etapa_atual === "fechamento" ||
+    lastTurn?.etapa_atual === "transbordo" ||
+    lastTurn?.acao_sistema === "notificar_humano";
+
+  const detectedPosterModel = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.sender !== "client") continue;
+      const hashMatch = m.text.match(/#\d{2,3}/);
+      if (hashMatch) return `Cartaz ${hashMatch[0]}`;
+      const reinoMatch = m.text.match(/reino_\d{3}(?:\.\w+)?/i);
+      if (reinoMatch) return reinoMatch[0];
+    }
+    return lastTurn?.dados_coletados?.peca_interesse || null;
+  })();
+
+  const closingNome = lastTurn?.dados_coletados?.nome || null;
+  const closingNegocio = lastTurn?.dados_coletados?.segmento || null;
+  const closingPrazo = lastTurn?.dados_coletados?.urgencia || null;
+  const closingDetalhes = lastTurn?.dados_coletados?.dor_principal || null;
+
+  const whatsappClosingUrl = (() => {
+    const lines = [
+      "Oi, Reino Design! Quero finalizar meu pedido pelo WhatsApp:",
+      closingNome ? `• Nome: ${closingNome}` : "",
+      detectedPosterModel ? `• Modelo escolhido: ${detectedPosterModel}` : "",
+      closingNegocio ? `• Igreja / Negócio: ${closingNegocio}` : "",
+      closingDetalhes ? `• Detalhes: ${closingDetalhes}` : "",
+      closingPrazo ? `• Prazo: ${closingPrazo}` : "",
+      `• Condição: ${precoCartazPix} (chave ${pixKeyValue})`,
+    ].filter(Boolean);
+    return `https://wa.me/${WHATSAPP_NUMBER_E164}?text=${encodeURIComponent(lines.join("\n"))}`;
+  })();
 
   return (
     <div className="reino-obsidian-bg min-h-dvh h-dvh w-screen flex flex-col text-[#F5F7FA] overflow-hidden relative">
@@ -603,12 +721,42 @@ export function VitrineReinoView({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {ttsSupported && (
+              <button
+                type="button"
+                onClick={toggleVoiceReply}
+                title={
+                  voiceReplyEnabled
+                    ? "Silenciar respostas faladas"
+                    : "Ouvir respostas do consultor em áudio"
+                }
+                aria-label={
+                  voiceReplyEnabled
+                    ? "Silenciar respostas faladas"
+                    : "Ativar respostas faladas"
+                }
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  voiceReplyEnabled
+                    ? "border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]"
+                    : "border-white/12 bg-white/5 text-[#9CA3AF] hover:text-white hover:border-white/25"
+                }`}
+              >
+                {voiceReplyEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
             {hasConversation && (
               <button
                 type="button"
-                onClick={onResetChat}
+                onClick={() => {
+                  stopSpeechOutput();
+                  onResetChat();
+                }}
                 title="Reiniciar conversa"
-                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-[#9CA3AF] hover:text-white hover:border-white/25 transition-colors"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-[#9CA3AF] hover:text-white hover:border-white/25 transition-colors cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 Nova
@@ -618,7 +766,7 @@ export function VitrineReinoView({
               type="button"
               onClick={closeChat}
               aria-label="Fechar janela de atendimento"
-              className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/8 transition-colors"
+              className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -681,8 +829,79 @@ export function VitrineReinoView({
           )}
 
           {isThinking && (
-            <div className="self-start rounded-[14px] rounded-bl-sm bg-white/6 border border-white/12 px-3.5 py-2 text-xs text-[#9CA3AF]">
-              Respondendo...
+            <div className="self-start inline-flex items-center gap-2 rounded-[14px] rounded-bl-sm bg-white/6 border border-white/12 px-3.5 py-2.5 text-xs text-[#E5E7EB]">
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:-0.24s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:-0.12s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
+              </span>
+              <span className="text-[#9CA3AF]">Digitando...</span>
+            </div>
+          )}
+
+          {/* Smart Gold WhatsApp Closing Card on fechamento / transbordo */}
+          {isClosingReady && !isThinking && (
+            <div className="mt-1 rounded-2xl border border-[#D4AF37]/50 bg-gradient-to-br from-[#D4AF37]/15 via-[#131826]/95 to-[#0B0D14] p-4 space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#D4AF37]">
+                  Pedido pronto para fechar
+                </span>
+                <span className="font-mono text-[11px] text-amber-200/85">
+                  {precoCartazPix}
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-1 text-xs text-[#E5E7EB]">
+                {closingNome && (
+                  <div>
+                    <span className="text-[#9CA3AF]">Nome:</span> {closingNome}
+                  </div>
+                )}
+                {detectedPosterModel && (
+                  <div>
+                    <span className="text-[#9CA3AF]">Modelo:</span> {detectedPosterModel}
+                  </div>
+                )}
+                {closingNegocio && (
+                  <div>
+                    <span className="text-[#9CA3AF]">Igreja / Negócio:</span> {closingNegocio}
+                  </div>
+                )}
+                {closingPrazo && (
+                  <div>
+                    <span className="text-[#9CA3AF]">Prazo:</span> {closingPrazo}
+                  </div>
+                )}
+                {!closingNome && !detectedPosterModel && !closingNegocio && !closingPrazo && (
+                  <div className="text-[#9CA3AF]">
+                    Resumo pronto para envio direto no WhatsApp da Reino Design.
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <a
+                  href={whatsappClosingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#b89122] hover:brightness-110 px-4 py-2.5 text-xs font-bold text-[#0B0D14] transition-all whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  Enviar no WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyPix}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4AF37]/40 bg-black/50 hover:bg-white/10 px-3.5 py-2.5 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {pixCopied ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {pixCopied ? "Pix copiado!" : "Copiar Pix"}
+                </button>
+              </div>
             </div>
           )}
 

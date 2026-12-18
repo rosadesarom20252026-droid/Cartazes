@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   MessageSquare,
   FileJson2,
@@ -156,6 +156,7 @@ export default function App() {
   const [isSimulatingClient, setIsSimulatingClient] = useState(false);
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const typingSeqRef = useRef(0);
 
   const activeCartucho =
     cartuchos.find((c) => c.id === activeCartuchoId) || cartuchos[0];
@@ -214,6 +215,7 @@ export default function App() {
   };
 
   const resetChat = (targetCartuchoId?: string) => {
+    typingSeqRef.current += 1;
     if (targetCartuchoId) {
       setActiveCartuchoId(targetCartuchoId);
     }
@@ -224,6 +226,7 @@ export default function App() {
     setTurnCount(0);
     setPausedForHuman(false);
     setConversationClosed(false);
+    setIsThinking(false);
     setErrorMessage(null);
   };
 
@@ -417,17 +420,21 @@ export default function App() {
       }
 
       const turnResult = data as AgentTurnResult;
+      const seqId = ++typingSeqRef.current;
       const nextTurnCount = turnCount + 1;
-      setLastTurn(turnResult);
-      setTurnCount(nextTurnCount);
 
-      // Deliver multi-bubble sequence with realistic WhatsApp rhythm
+      // Deliver multi-bubble sequence with natural proportional WhatsApp typing rhythm
+      const calcTypingDelayMs = (bubble: string) =>
+        Math.min(2300, Math.max(700, Math.round(420 + bubble.length * 24)));
+
       let runningMessages = [...updatedHistory];
       for (let i = 0; i < turnResult.baloes.length; i++) {
-        if (i > 0) {
-          await new Promise((r) => setTimeout(r, 420));
-        }
+        if (typingSeqRef.current !== seqId) return;
         const bubbleText = turnResult.baloes[i];
+        if (i > 0) {
+          await new Promise((r) => setTimeout(r, calcTypingDelayMs(bubbleText)));
+          if (typingSeqRef.current !== seqId) return;
+        }
         const agentMsg: ChatMessage = {
           id: createId("msg"),
           sender: "agent",
@@ -444,6 +451,10 @@ export default function App() {
         runningMessages = [...runningMessages, agentMsg];
         setMessages(runningMessages);
       }
+
+      if (typingSeqRef.current !== seqId) return;
+      setLastTurn(turnResult);
+      setTurnCount(nextTurnCount);
 
       let nextPaused = false;
       let nextClosed = false;
@@ -689,6 +700,7 @@ export default function App() {
       <VitrineReinoView
         agenteConfig={agenteConfig}
         messages={messages}
+        lastTurn={lastTurn}
         isThinking={isThinking}
         pausedForHuman={pausedForHuman}
         conversationClosed={conversationClosed}
