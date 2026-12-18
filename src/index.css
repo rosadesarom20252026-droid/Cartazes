@@ -1,0 +1,106 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #111827;
+    background-color: #f7f8f9;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.whatsapp-wallpaper {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(11, 20, 26, 0.045) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.reino-obsidian-bg {
+  background-color: #0b0d14;
+  background-image:
+    radial-gradient(circle at 50% 34%, rgba(37, 99, 235, 0.18), transparent 45%),
+    radial-gradient(circle at 50% 34%, rgba(212, 175, 55, 0.1), transparent 60%);
+}
+
+@keyframes reino-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes reino-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes reino-marquee {
+  from {
+    transform: translateX(0%);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.reino-ring-1 {
+  animation: reino-spin 18s linear infinite;
+}
+
+.reino-ring-2 {
+  animation: reino-spin-reverse 13s linear infinite;
+}
+
+.reino-ring-3 {
+  animation: reino-spin 9s linear infinite;
+}
+
+.reino-ring-listening-1 {
+  animation: reino-spin 6s linear infinite;
+}
+
+.reino-ring-listening-2 {
+  animation: reino-spin-reverse 4.5s linear infinite;
+}
+
+.reino-ring-listening-3 {
+  animation: reino-spin 3.2s linear infinite;
+}
+
+.reino-marquee-mask {
+  mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+}
+
+.reino-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: reino-marquee 26s linear infinite;
+}
+
+.reino-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
