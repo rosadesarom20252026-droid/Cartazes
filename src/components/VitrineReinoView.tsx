@@ -11,13 +11,18 @@ import {
   LayoutGrid,
   Check,
   Copy,
+  Send,
+  ShieldCheck,
+  Clock,
+  Sparkles,
+  CheckCircle2,
   Volume2,
   VolumeX,
   ExternalLink,
 } from "lucide-react";
-import type { AgentTurnResult, AgenteConfig, ChatMessage } from "../types";
+import type { AgenteConfig, AgentTurnResult, ChatMessage } from "../types";
 import { DEFAULT_CATALOGO_MODELOS } from "../data/catalogoCartazes";
-import { CatalogoCartazesView } from "./CatalogoCartazesView";
+import { CatalogoCartazesView, PosterImage } from "./CatalogoCartazesView";
 
 interface SpeechRecognitionEventLike {
   results: {
@@ -54,7 +59,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
 interface VitrineReinoViewProps {
   agenteConfig: AgenteConfig;
   messages: ChatMessage[];
-  lastTurn: AgentTurnResult | null;
+  lastTurn?: AgentTurnResult | null;
   isThinking: boolean;
   pausedForHuman: boolean;
   conversationClosed: boolean;
@@ -67,16 +72,45 @@ interface VitrineReinoViewProps {
 const WELCOME_GREETING =
   "Oi! Pode me dizer o que você precisa criar ou ajustar hoje (cartaz, identidade, edição ou campanha) que eu já encaminho o diagnóstico certinho.";
 
-const WHATSAPP_NUMBER_E164 = "5551996007496";
+const QUICK_STARTER_PROMPTS = [
+  "Quero um cartaz para culto",
+  "Como funciona o modo só alterar dados?",
+  "Preciso de uma arte para esta semana",
+];
 
-function pickPtBrVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
+function ReinoMonogram({ className = "h-7 w-7" }: { className?: string }) {
   return (
-    voices.find((v) => v.lang.toLowerCase() === "pt-br") ||
-    voices.find((v) => v.lang.toLowerCase().startsWith("pt")) ||
-    null
+    <svg
+      viewBox="0 0 36 36"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect
+        x="1.5"
+        y="1.5"
+        width="33"
+        height="33"
+        rx="9"
+        stroke="rgba(216, 178, 94, 0.42)"
+        strokeWidth="1.2"
+        fill="rgba(216, 178, 94, 0.08)"
+      />
+      <path
+        d="M10 23.5L12.2 13.5L18 17.8L23.8 13.5L26 23.5H10Z"
+        stroke="#EBD08B"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <circle cx="18" cy="11.2" r="1.4" fill="#D8B25E" />
+      <path
+        d="M11.5 26.2H24.5"
+        stroke="#D8B25E"
+        strokeOpacity="0.65"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 
@@ -92,75 +126,73 @@ export function VitrineReinoView({
   onResetChat,
   onOpenConsole,
 }: VitrineReinoViewProps) {
-  const [activeNav, setActiveNav] = useState<"orbital" | "catalogo" | "preco-pix" | number>("orbital");
+  const [activeNav, setActiveNav] = useState<"orbital" | "catalogo" | "preco-pix" | number>(
+    "orbital"
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pixCopied, setPixCopied] = useState(false);
-  const [catalogoCount, setCatalogoCount] = useState<number>(DEFAULT_CATALOGO_MODELOS.length);
+  const [catalogoCount, setCatalogoCount] = useState<number>(
+    DEFAULT_CATALOGO_MODELOS.length
+  );
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef<string>("");
-  const spokenIdsRef = useRef<Set<string>>(new Set());
+  const lastSpokenIdRef = useRef<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const speechSupported = Boolean(getSpeechRecognitionCtor());
   const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
-  const stopSpeechOutput = () => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore cancel errors
-      }
-    }
-  };
+  // Curated finished event posters arranged in two gently gliding showcase rails
+  const leftRailPosters = [1, 4, 6, 8]
+    .map((idx) => DEFAULT_CATALOGO_MODELOS[idx])
+    .filter(Boolean);
+  const rightRailPosters = [3, 5, 7, 9]
+    .map((idx) => DEFAULT_CATALOGO_MODELOS[idx])
+    .filter(Boolean);
 
   useEffect(() => {
     if (drawerOpen) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, isThinking, isListening, drawerOpen, lastTurn]);
+  }, [messages, isThinking, isListening, drawerOpen]);
 
+  // Soft Brazilian Portuguese voice reply when enabled (or when user starts by voice)
   useEffect(() => {
-    if (messages.length === 0) {
-      spokenIdsRef.current.clear();
-      stopSpeechOutput();
-      return;
-    }
-    if (!voiceReplyEnabled || !drawerOpen || !ttsSupported) return;
+    if (!voiceReplyEnabled || !drawerOpen || !ttsSupported || isListening) return;
+    const lastAgentMsg = [...messages].reverse().find((m) => m.sender === "agent");
+    if (!lastAgentMsg || lastAgentMsg.id === lastSpokenIdRef.current) return;
+    lastSpokenIdRef.current = lastAgentMsg.id;
 
-    const newAgentMsgs = messages.filter(
-      (m) => m.sender === "agent" && !spokenIdsRef.current.has(m.id)
-    );
-    if (newAgentMsgs.length === 0) return;
-
-    const ptVoice = pickPtBrVoice();
-    for (const msg of newAgentMsgs) {
-      spokenIdsRef.current.add(msg.id);
-      try {
-        const utterance = new SpeechSynthesisUtterance(msg.text);
-        utterance.lang = "pt-BR";
-        utterance.rate = 1.03;
-        if (ptVoice) utterance.voice = ptVoice;
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        // ignore speech synthesis restrictions
-      }
+    try {
+      const utter = new SpeechSynthesisUtterance(lastAgentMsg.text);
+      utter.lang = "pt-BR";
+      utter.rate = 1.03;
+      utter.pitch = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore speech synthesis restrictions
     }
-  }, [messages, voiceReplyEnabled, drawerOpen, ttsSupported]);
+  }, [messages, voiceReplyEnabled, drawerOpen, ttsSupported, isListening]);
 
   useEffect(() => {
     return () => {
-      stopSpeechOutput();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
         } catch {
           // ignore cleanup stop errors
+        }
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
         }
       }
     };
@@ -180,7 +212,13 @@ export function VitrineReinoView({
 
   const startVoiceCapture = (autoSendOnFinish: boolean) => {
     setVoiceNotice(null);
-    stopSpeechOutput();
+    if (ttsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
@@ -221,7 +259,9 @@ export function VitrineReinoView({
             "Permissão do microfone negada. Libere o áudio no navegador ou digite o pedido abaixo."
           );
         } else if (event.error !== "aborted" && event.error !== "no-speech") {
-          setVoiceNotice("Não consegui captar o áudio agora. Tente novamente ou digite seu pedido.");
+          setVoiceNotice(
+            "Não consegui captar o áudio agora. Tente novamente ou digite seu pedido."
+          );
         }
         setIsListening(false);
         recognitionRef.current = null;
@@ -246,7 +286,9 @@ export function VitrineReinoView({
       rec.start();
     } catch {
       setIsListening(false);
-      setVoiceNotice("Não foi possível iniciar o microfone neste ambiente. Digite seu pedido abaixo.");
+      setVoiceNotice(
+        "Não foi possível iniciar o microfone neste ambiente. Digite seu pedido abaixo."
+      );
     }
   };
 
@@ -254,29 +296,11 @@ export function VitrineReinoView({
     setDrawerOpen(true);
     setVoiceNotice(null);
     if (mode === "voz") {
-      // Mark existing messages as already read so only fresh replies are spoken
-      messages.forEach((m) => {
-        if (m.sender === "agent") spokenIdsRef.current.add(m.id);
-      });
       setVoiceReplyEnabled(true);
       startVoiceCapture(true);
     } else {
       setTimeout(() => inputRef.current?.focus(), 280);
     }
-  };
-
-  const toggleVoiceReply = () => {
-    setVoiceReplyEnabled((prev) => {
-      const next = !prev;
-      if (!next) {
-        stopSpeechOutput();
-      } else {
-        messages.forEach((m) => {
-          if (m.sender === "agent") spokenIdsRef.current.add(m.id);
-        });
-      }
-      return next;
-    });
   };
 
   const handleOrderFromCatalog = (orderMessage: string) => {
@@ -296,7 +320,50 @@ export function VitrineReinoView({
   const rawPixKey = (agenteConfig.marca.pix_chave || "").trim();
   const pixKeyValue =
     !rawPixKey || rawPixKey === "SUA-CHAVE-PIX-AQUI" ? "51996007496" : rawPixKey;
-  const precoCartazPix = (agenteConfig.marca.preco_cartaz_pix || "R$ 115,00 no Pix").trim();
+  const precoCartazPix = (
+    agenteConfig.marca.preco_cartaz_pix || "R$ 115,00 no Pix"
+  ).trim();
+
+  // Build pre-filled WhatsApp closing link when pixKeyValue is a BR phone number (10–11 digits)
+  const phoneDigits = pixKeyValue.replace(/\D/g, "");
+  const whatsappNumber =
+    phoneDigits.length === 10 || phoneDigits.length === 11
+      ? `55${phoneDigits}`
+      : phoneDigits.length === 12 || phoneDigits.length === 13
+        ? phoneDigits
+        : "5551996007496";
+
+  const showClosingCard =
+    pausedForHuman ||
+    lastTurn?.etapa_atual === "fechamento" ||
+    lastTurn?.etapa_atual === "transbordo";
+
+  const detectedPosterModel = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m?.text) continue;
+      const hashMatch = m.text.match(/#\d{2,3}/);
+      if (hashMatch) return `Cartaz ${hashMatch[0]}`;
+      const reinoMatch = m.text.match(/reino_\d{3}(?:\.\w+)?/i);
+      if (reinoMatch) return reinoMatch[0];
+    }
+    return lastTurn?.dados_coletados?.peca_interesse || null;
+  })();
+
+  const buildWhatsAppHandoffUrl = () => {
+    const d = lastTurn?.dados_coletados;
+    const summaryParts = [
+      `Oi, equipe ${agenteConfig.marca.titulo} ${agenteConfig.marca.subtitulo}! Vim pelo atendimento da vitrine.`,
+      d?.nome ? `• Nome: ${d.nome}` : null,
+      detectedPosterModel ? `• Modelo escolhido: ${detectedPosterModel}` : null,
+      d?.segmento ? `• Igreja / Negócio: ${d.segmento}` : null,
+      d?.dor_principal ? `• Detalhes: ${d.dor_principal}` : null,
+      d?.urgencia ? `• Prazo: ${d.urgencia}` : null,
+      `• Condição: ${precoCartazPix} (chave ${pixKeyValue})`,
+      "Quero finalizar e enviar os dados/comprovante por aqui.",
+    ].filter(Boolean);
+    return `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(summaryParts.join("\n"))}`;
+  };
 
   const handleCopyPix = async () => {
     await navigator.clipboard?.writeText(pixKeyValue);
@@ -306,7 +373,13 @@ export function VitrineReinoView({
 
   const closeChat = () => {
     if (isListening) stopVoice();
-    stopSpeechOutput();
+    if (ttsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
     setDrawerOpen(false);
   };
 
@@ -315,7 +388,6 @@ export function VitrineReinoView({
     const trimmed = input.trim();
     if (!trimmed || isThinking || conversationClosed) return;
     if (isListening) stopVoice();
-    stopSpeechOutput();
     setInput("");
     setVoiceNotice(null);
     onSendMessage(trimmed);
@@ -326,83 +398,80 @@ export function VitrineReinoView({
   const hasConversation = messages.length > 0;
   const orbitActive = isListening || isThinking;
 
-  const isClosingReady =
-    pausedForHuman ||
-    lastTurn?.etapa_atual === "fechamento" ||
-    lastTurn?.etapa_atual === "transbordo" ||
-    lastTurn?.acao_sistema === "notificar_humano";
-
-  const detectedPosterModel = (() => {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const m = messages[i];
-      if (m.sender !== "client") continue;
-      const hashMatch = m.text.match(/#\d{2,3}/);
-      if (hashMatch) return `Cartaz ${hashMatch[0]}`;
-      const reinoMatch = m.text.match(/reino_\d{3}(?:\.\w+)?/i);
-      if (reinoMatch) return reinoMatch[0];
-    }
-    return lastTurn?.dados_coletados?.peca_interesse || null;
-  })();
-
-  const closingNome = lastTurn?.dados_coletados?.nome || null;
-  const closingNegocio = lastTurn?.dados_coletados?.segmento || null;
-  const closingPrazo = lastTurn?.dados_coletados?.urgencia || null;
-  const closingDetalhes = lastTurn?.dados_coletados?.dor_principal || null;
-
-  const whatsappClosingUrl = (() => {
-    const lines = [
-      "Oi, Reino Design! Quero finalizar meu pedido pelo WhatsApp:",
-      closingNome ? `• Nome: ${closingNome}` : "",
-      detectedPosterModel ? `• Modelo escolhido: ${detectedPosterModel}` : "",
-      closingNegocio ? `• Igreja / Negócio: ${closingNegocio}` : "",
-      closingDetalhes ? `• Detalhes: ${closingDetalhes}` : "",
-      closingPrazo ? `• Prazo: ${closingPrazo}` : "",
-      `• Condição: ${precoCartazPix} (chave ${pixKeyValue})`,
-    ].filter(Boolean);
-    return `https://wa.me/${WHATSAPP_NUMBER_E164}?text=${encodeURIComponent(lines.join("\n"))}`;
-  })();
-
   return (
-    <div className="reino-obsidian-bg min-h-dvh h-dvh w-screen flex flex-col text-[#F5F7FA] overflow-hidden relative">
-      {/* 3-Zone Top Header */}
-      <header className="h-16 border-b border-white/10 bg-[#0B0D14]/70 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between gap-6 shrink-0 z-10">
-        {/* Left: Brand Wordmark (returns to Orbital Vendedor home) */}
+    <div className="reino-obsidian-bg reino-grain min-h-dvh h-dvh w-screen flex flex-col text-[#F5F3EE] overflow-hidden relative">
+      {/* Whisper-soft Living Ambient Studio Lights */}
+      <div aria-hidden="true" className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+        <div className="reino-ambient-a absolute -top-28 right-[8%] h-[420px] w-[420px] rounded-full bg-[#D8B25E]/[0.09] blur-[110px]" />
+        <div className="reino-ambient-b absolute -bottom-32 left-[6%] h-[380px] w-[380px] rounded-full bg-[#A9812E]/[0.08] blur-[120px]" />
+      </div>
+
+      {/* 3-Zone Atelier Header */}
+      <header className="h-16 border-b border-white/[0.08] bg-[#09090B]/80 backdrop-blur-xl px-4 sm:px-8 flex items-center justify-between gap-4 shrink-0 z-10">
+        {/* Left: Brand Emblem + Wordmark */}
         <button
           type="button"
+          id="nav-brand-home"
           onClick={() => setActiveNav("orbital")}
-          className="flex items-baseline gap-2 text-left whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex items-center gap-3 text-left whitespace-nowrap shrink-0 cursor-pointer group"
         >
-          <span className="font-display text-base font-bold tracking-[0.18em] text-white">
-            {agenteConfig.marca.titulo}
-          </span>
-          <span className="text-[11px] font-medium tracking-[0.24em] text-[#D4AF37] uppercase">
-            {agenteConfig.marca.subtitulo}
+          <ReinoMonogram className="h-8 w-8 shrink-0 transition-transform duration-300 group-hover:scale-105" />
+          <span className="flex flex-col leading-none">
+            <span className="font-display text-sm font-bold tracking-[0.2em] text-[#FAF8F4]">
+              {agenteConfig.marca.titulo}
+            </span>
+            <span className="text-[10px] font-medium tracking-[0.26em] text-[#D8B25E] uppercase mt-1">
+              {agenteConfig.marca.subtitulo}
+            </span>
           </span>
         </button>
 
-        {/* Center: Clean Navigation Links */}
+        {/* Center: Refined Editorial Navigation */}
         <nav
           aria-label="Seções da vitrine"
-          className="hidden md:flex items-center gap-7 text-xs font-medium"
+          className="hidden md:flex items-center gap-1 p-1 rounded-full bg-white/[0.03] border border-white/[0.07]"
         >
           <button
             type="button"
-            onClick={() => setActiveNav("catalogo")}
-            className={`whitespace-nowrap shrink-0 py-1.5 border-b transition-colors cursor-pointer ${
-              activeNav === "catalogo"
-                ? "text-[#D4AF37] border-[#D4AF37]"
-                : "text-[#9CA3AF] border-transparent hover:text-white"
+            id="nav-inicio"
+            onClick={() => setActiveNav("orbital")}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
+              activeNav === "orbital"
+                ? "bg-white/[0.1] text-[#FAF8F4]"
+                : "text-[#9E9AA0] hover:text-[#FAF8F4]"
             }`}
           >
-            Catálogo ({catalogoCount} {catalogoCount === 1 ? "modelo" : "modelos"})
+            Início
           </button>
           <button
             type="button"
+            id="nav-catalogo"
+            onClick={() => setActiveNav("catalogo")}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
+              activeNav === "catalogo"
+                ? "bg-[#D8B25E] text-[#09090B] font-semibold"
+                : "text-[#9E9AA0] hover:text-[#FAF8F4]"
+            }`}
+          >
+            Catálogo
+            <span
+              className={`font-mono text-[10px] tabular-nums px-1.5 py-0.5 rounded-full ${
+                activeNav === "catalogo"
+                  ? "bg-black/15 text-[#09090B]"
+                  : "bg-white/[0.07] text-[#D8B25E]"
+              }`}
+            >
+              {catalogoCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            id="nav-preco-pix"
             onClick={() => setActiveNav("preco-pix")}
-            className={`whitespace-nowrap shrink-0 py-1.5 border-b transition-colors cursor-pointer ${
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
               activeNav === "preco-pix"
-                ? "text-[#D4AF37] border-[#D4AF37]"
-                : "text-[#9CA3AF] border-transparent hover:text-white"
+                ? "bg-white/[0.1] text-[#EBD08B]"
+                : "text-[#9E9AA0] hover:text-[#FAF8F4]"
             }`}
           >
             Preço &amp; Pix
@@ -412,10 +481,10 @@ export function VitrineReinoView({
               key={aba}
               type="button"
               onClick={() => setActiveNav(idx)}
-              className={`whitespace-nowrap shrink-0 py-1.5 border-b transition-colors cursor-pointer ${
+              className={`rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
                 activeNav === idx
-                  ? "text-[#D4AF37] border-[#D4AF37]"
-                  : "text-[#9CA3AF]/75 border-transparent hover:text-[#F5F7FA]"
+                  ? "bg-white/[0.1] text-[#EBD08B]"
+                  : "text-[#7A7780] hover:text-[#D1CFD6]"
               }`}
             >
               {aba}
@@ -423,26 +492,41 @@ export function VitrineReinoView({
           ))}
         </nav>
 
-        {/* Right: Single Primary Action */}
+        {/* Right: Single Subtle Operational Action */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            id="nav-open-console"
             onClick={onOpenConsole}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-[#F5F7FA] hover:border-[#D4AF37]/50 hover:bg-white/10 whitespace-nowrap shrink-0 backdrop-blur-md transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-[#E5E3DC] hover:border-[#D8B25E]/45 hover:bg-white/[0.08] whitespace-nowrap shrink-0 transition-all cursor-pointer"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#D4AF37]" />
-            Painel operacional
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#D8B25E]" />
+            <span className="hidden sm:inline">Painel operacional</span>
+            <span className="sm:hidden">Painel</span>
           </button>
         </div>
       </header>
 
-      {/* Mobile Secondary Section Switcher */}
-      <div className="flex md:hidden items-center justify-start sm:justify-center gap-5 px-5 py-2.5 border-b border-white/8 text-xs font-medium overflow-x-auto shrink-0 z-10">
+      {/* Mobile Navigation Rail */}
+      <div className="flex md:hidden items-center gap-2 px-4 py-2.5 border-b border-white/[0.07] bg-[#0B0B0E]/90 text-xs font-medium overflow-x-auto shrink-0 z-10">
+        <button
+          type="button"
+          onClick={() => setActiveNav("orbital")}
+          className={`whitespace-nowrap shrink-0 rounded-full px-3 py-1 transition-colors ${
+            activeNav === "orbital"
+              ? "bg-white/10 text-white font-semibold"
+              : "text-[#9E9AA0]"
+          }`}
+        >
+          Início
+        </button>
         <button
           type="button"
           onClick={() => setActiveNav("catalogo")}
-          className={`whitespace-nowrap shrink-0 ${
-            activeNav === "catalogo" ? "text-[#D4AF37] font-semibold" : "text-[#9CA3AF]"
+          className={`whitespace-nowrap shrink-0 rounded-full px-3 py-1 transition-colors ${
+            activeNav === "catalogo"
+              ? "bg-[#D8B25E] text-[#09090B] font-semibold"
+              : "text-[#9E9AA0]"
           }`}
         >
           Catálogo ({catalogoCount})
@@ -450,8 +534,10 @@ export function VitrineReinoView({
         <button
           type="button"
           onClick={() => setActiveNav("preco-pix")}
-          className={`whitespace-nowrap shrink-0 ${
-            activeNav === "preco-pix" ? "text-[#D4AF37] font-semibold" : "text-[#9CA3AF]"
+          className={`whitespace-nowrap shrink-0 rounded-full px-3 py-1 transition-colors ${
+            activeNav === "preco-pix"
+              ? "bg-white/10 text-[#EBD08B] font-semibold"
+              : "text-[#9E9AA0]"
           }`}
         >
           Preço &amp; Pix
@@ -461,8 +547,10 @@ export function VitrineReinoView({
             key={aba}
             type="button"
             onClick={() => setActiveNav(idx)}
-            className={`whitespace-nowrap shrink-0 ${
-              activeNav === idx ? "text-[#D4AF37] font-semibold" : "text-[#9CA3AF]/75"
+            className={`whitespace-nowrap shrink-0 rounded-full px-3 py-1 transition-colors ${
+              activeNav === idx
+                ? "bg-white/10 text-[#EBD08B] font-semibold"
+                : "text-[#7A7780]"
             }`}
           >
             {aba}
@@ -473,9 +561,7 @@ export function VitrineReinoView({
       {/* Main Stage */}
       <main
         className={`flex-1 min-h-0 flex flex-col z-10 ${
-          activeNav === "catalogo"
-            ? "overflow-hidden"
-            : "items-center justify-center px-4 sm:px-6 overflow-y-auto"
+          activeNav === "catalogo" ? "overflow-hidden" : "overflow-y-auto reino-scroll"
         }`}
       >
         {activeNav === "catalogo" ? (
@@ -484,205 +570,443 @@ export function VitrineReinoView({
             onCatalogCountChange={setCatalogoCount}
           />
         ) : activeNav === "preco-pix" ? (
-          <div className="w-full max-w-md py-8 space-y-4">
-            <section
-              id="tab-preco-pix"
-              className="space-y-4 p-5 sm:p-6 rounded-2xl bg-neutral-900/95 text-neutral-100 border border-amber-500/30 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-display text-base font-bold text-amber-400">
-                  Preço &amp; Pix
-                </h2>
-                <span className="text-xs text-neutral-400">Seg a Sex · 9h às 18h</span>
-              </div>
-
-              <p className="text-sm text-neutral-200 leading-relaxed">
-                Cartaz pronto (modo só alterar dados):{" "}
-                <strong className="text-white">{precoCartazPix}</strong>. Conferência de
-                comprovante antes da entrega.
+          /* Luxury Editorial Pricing & Pix Experience */
+          <div className="w-full max-w-4xl mx-auto px-4 sm:px-8 py-10 sm:py-14 my-auto reino-fade-up">
+            <div className="mb-8 space-y-2 text-center sm:text-left">
+              <p className="text-[11px] font-mono uppercase tracking-[0.22em] text-[#D8B25E]">
+                Transparência &amp; Pagamento
               </p>
+              <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#FAF8F4]">
+                Preço &amp; Pix
+              </h1>
+            </div>
 
-              <div className="p-3.5 rounded-xl bg-black/50 border border-neutral-800 text-xs space-y-1">
-                <div className="text-neutral-400">
-                  Chave Pix {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
-                </div>
-                <div
-                  id="reinoPixKey"
-                  className="font-mono text-amber-300 select-all break-all text-sm"
-                >
-                  {pixKeyValue}
-                </div>
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* Offer Summary Card */}
+              <section className="lg:col-span-6 reino-card rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-[0.16em] text-[#D8B25E]">
+                      Cartaz Pronto
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[#9E9AA0]">
+                      <Clock className="h-3.5 w-3.5 text-[#D8B25E]" />
+                      Seg a Sex · 9h às 18h
+                    </span>
+                  </div>
 
-              <div className="flex gap-2">
+                  <div>
+                    <div className="font-editorial text-3xl sm:text-4xl font-semibold text-[#FAF8F4] tracking-tight">
+                      {precoCartazPix}
+                    </div>
+                    <p className="text-xs text-[#9E9AA0] mt-1.5">
+                      Modo só alterar dados · conferência de comprovante antes da entrega.
+                    </p>
+                  </div>
+
+                  <ul className="space-y-2.5 pt-2 border-t border-white/[0.07] text-sm text-[#D6D3DC]">
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-[#D8B25E] shrink-0 mt-0.5" />
+                      <span>Personalização de título, data, horário, local e fotos</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-[#D8B25E] shrink-0 mt-0.5" />
+                      <span>Direção visual humana mantendo acabamento de estúdio</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-[#D8B25E] shrink-0 mt-0.5" />
+                      <span>Arquivo em alta definição pronto para divulgação</span>
+                    </li>
+                  </ul>
+                </div>
+
                 <button
                   type="button"
-                  onClick={handleCopyPix}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={() => setActiveNav("catalogo")}
+                  className="inline-flex items-center justify-between rounded-xl border border-white/[0.09] bg-white/[0.03] hover:border-[#D8B25E]/40 hover:bg-white/[0.06] px-4 py-3 text-xs font-medium text-[#EBD08B] transition-all cursor-pointer"
                 >
-                  {pixCopied ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {pixCopied ? "Pix copiado!" : "Copiar Pix"}
+                  <span className="inline-flex items-center gap-2">
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    Ver os {catalogoCount} modelos prontos no catálogo
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={openReinoAtendimentoTab}
-                  className="py-2.5 px-3.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-semibold text-xs border border-neutral-700 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Ir ao atendimento
-                </button>
-              </div>
-            </section>
+              </section>
 
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => setActiveNav("catalogo")}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D4AF37]/85 hover:text-[#D4AF37] transition-colors cursor-pointer"
+              {/* Pix Payment Card */}
+              <section
+                id="tab-preco-pix"
+                className="lg:col-span-6 reino-card-gold rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6"
               >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                Ver modelos prontos no catálogo
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <ReinoMonogram className="h-7 w-7" />
+                      <div>
+                        <div className="text-xs font-semibold text-[#FAF8F4]">
+                          Chave Pix Oficial
+                        </div>
+                        <div className="text-[11px] text-[#9E9AA0]">
+                          {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
+                        </div>
+                      </div>
+                    </div>
+                    <ShieldCheck className="h-4 w-4 text-[#D8B25E]" />
+                  </div>
+
+                  <div className="rounded-xl bg-black/45 border border-[#D8B25E]/25 p-4 space-y-1.5">
+                    <div className="text-[11px] uppercase tracking-[0.16em] text-[#9E9AA0]">
+                      Chave Pix (copia e cola)
+                    </div>
+                    <div
+                      id="reinoPixKey"
+                      className="font-mono text-lg sm:text-xl font-semibold text-[#EBD08B] select-all break-all tracking-wider"
+                    >
+                      {pixKeyValue}
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#A9A6AE] leading-relaxed">
+                    Após efetuar o pagamento, abra o atendimento para informar o número do
+                    cartaz escolhido e encaminhar o comprovante junto com os dados do evento.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    id="btn-copiar-pix"
+                    onClick={handleCopyPix}
+                    className="reino-btn-gold flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {pixCopied ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                    {pixCopied ? "Chave Pix copiada!" : "Copiar chave Pix"}
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-ir-atendimento-pix"
+                    onClick={openReinoAtendimentoTab}
+                    className="inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[#FAF8F4] font-semibold text-xs border border-white/[0.12] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5 text-[#D8B25E]" />
+                    Ir ao atendimento
+                  </button>
+                </div>
+              </section>
             </div>
           </div>
         ) : activeComingSoonLabel ? (
-          <div className="max-w-md text-center space-y-5 py-10">
-            <div className="text-[11px] font-mono tracking-[0.22em] uppercase text-[#D4AF37]">
-              {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white text-balance">
-              {activeComingSoonLabel}
-            </h1>
-            <p className="text-sm text-[#9CA3AF] leading-relaxed">
-              Esta área está em preparação com a mesma direção humana dos nossos projetos. Enquanto
-              isso, você já pode iniciar seu pedido pelo atendimento orbital.
-            </p>
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => openChat("texto")}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#b89122] px-5 py-3 text-xs font-semibold text-[#0B0D14] hover:brightness-110 whitespace-nowrap transition-all"
-              >
-                Iniciar atendimento agora
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+          /* Coming Soon Editorial View */
+          <div className="max-w-lg mx-auto my-auto px-6 py-12 text-center reino-fade-up">
+            <div className="reino-card rounded-2xl p-8 sm:p-10 space-y-5">
+              <div className="flex justify-center">
+                <ReinoMonogram className="h-11 w-11" />
+              </div>
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono tracking-[0.22em] uppercase text-[#D8B25E]">
+                  {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
+                </div>
+                <h1 className="font-editorial text-2xl sm:text-3xl font-medium tracking-tight text-[#FAF8F4]">
+                  {activeComingSoonLabel}
+                </h1>
+              </div>
+              <p className="text-sm text-[#A19FA6] leading-relaxed">
+                Esta área está em preparação com a mesma direção visual humana dos nossos
+                cartazes. Enquanto isso, você já pode escolher um modelo pronto ou iniciar
+                seu pedido no atendimento.
+              </p>
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openChat("texto")}
+                  className="reino-btn-gold w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Iniciar atendimento agora
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveNav("catalogo")}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] px-5 py-3 text-xs font-medium text-[#E5E3DC] whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-[#D8B25E]" />
+                  Ver catálogo ({catalogoCount})
+                </button>
+              </div>
             </div>
           </div>
         ) : (
-          <div className="w-full max-w-xl flex flex-col items-center justify-center py-4">
-            {/* 3-Ring Orbital Stage */}
-            <button
-              type="button"
-              onClick={() => openChat(hasConversation ? "texto" : "voz")}
-              aria-label="Abrir atendimento orbital Reino Design"
-              className="group relative w-[260px] h-[260px] flex items-center justify-center mb-5 focus:outline-none cursor-pointer"
-            >
-              {/* Ring 1 — Gold outer */}
-              <span
-                aria-hidden="true"
-                className={`absolute w-[250px] h-[250px] rounded-full border border-white/12 border-t-[#D4AF37]/75 ${
-                  orbitActive ? "reino-ring-listening-1" : "reino-ring-1"
-                }`}
-              />
-              {/* Ring 2 — Royal Blue middle */}
-              <span
-                aria-hidden="true"
-                className={`absolute w-[195px] h-[195px] rounded-full border border-white/12 border-r-[#2563EB]/85 ${
-                  orbitActive ? "reino-ring-listening-2" : "reino-ring-2"
-                }`}
-              />
-              {/* Ring 3 — Gold inner */}
-              <span
-                aria-hidden="true"
-                className={`absolute w-[140px] h-[140px] rounded-full border border-white/12 border-b-[#D4AF37]/55 ${
-                  orbitActive ? "reino-ring-listening-3" : "reino-ring-3"
-                }`}
-              />
+          /* Home / Vitrine Editorial Studio Showcase with Calm Continuous Motion */
+          <div
+            key="vitrine-home"
+            className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-5 sm:py-6 my-auto"
+          >
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-11 items-center">
+              {/* Left Column: Choreographed Editorial Headline, Breathing Concierge Dock & 3-Step Flow */}
+              <div className="lg:col-span-6 space-y-5">
+                <div className="space-y-3 reino-stagger-1">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.24em] text-[#D8B25E]">
+                    {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo} · Atendimento
+                    Automatizado
+                  </p>
 
-              {/* Glass Core */}
-              <span className="relative z-10 w-[108px] h-[108px] rounded-full bg-[#0F1422]/85 border border-[#D4AF37]/45 backdrop-blur-md flex flex-col items-center justify-center text-center shadow-[0_0_36px_rgba(37,99,235,0.28)] group-hover:border-[#D4AF37]/80 group-hover:scale-[1.03] transition-all duration-300">
-                <strong className="font-display text-[13px] font-bold tracking-[0.14em] text-white">
-                  {agenteConfig.marca.titulo}
-                </strong>
-                <span className="text-[10px] font-medium tracking-[0.2em] text-[#D4AF37] mt-0.5 uppercase">
-                  {agenteConfig.marca.subtitulo}
-                </span>
-              </span>
-            </button>
+                  <h1 className="font-editorial text-3xl sm:text-4xl xl:text-[46px] font-medium tracking-[-0.025em] text-[#FAF8F4] leading-[1.07]">
+                    Cartazes de{" "}
+                    <span className="italic text-[#EBD08B]">alto impacto</span>, prontos
+                    para o seu evento.
+                  </h1>
 
-            {/* Receptive Scrolling Marquee */}
-            <div className="reino-marquee-mask w-full max-w-[480px] overflow-hidden border-y border-white/12 py-3">
-              <div className="reino-marquee-track text-sm text-[#E5E7EB]">
-                <span className="whitespace-nowrap pr-14">
-                  {agenteConfig.marca.texto_orbita}
-                </span>
-                <span className="whitespace-nowrap pr-14" aria-hidden="true">
-                  {agenteConfig.marca.texto_orbita}
-                </span>
+                  <p className="text-sm sm:text-[15px] text-[#A8A5AE] leading-relaxed max-w-xl">
+                    {agenteConfig.cartucho.produto.o_que_e} Escolha um dos{" "}
+                    <strong className="font-semibold text-[#F5F3EE]">
+                      {catalogoCount} modelos prontos
+                    </strong>{" "}
+                    ou fale direto com nosso consultor por texto ou voz.
+                  </p>
+                </div>
+
+                {/* Tactile Breathing Orbital Concierge Dock */}
+                <div className="reino-card-gold reino-stagger-2 rounded-2xl p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center gap-3.5">
+                    <button
+                      type="button"
+                      id="btn-orbital-core"
+                      onClick={() => openChat(hasConversation ? "texto" : "voz")}
+                      aria-label="Abrir atendimento por voz ou texto"
+                      className="group relative h-14 w-14 shrink-0 flex items-center justify-center cursor-pointer focus:outline-none"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="reino-breathe absolute -inset-1 rounded-full bg-[#D8B25E]/15 blur-md"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`absolute inset-0 rounded-full border border-white/12 border-t-[#EBD08B] ${
+                          orbitActive ? "reino-ring-listening-1" : "reino-ring-1"
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`absolute inset-1.5 rounded-full border border-white/10 border-b-[#D8B25E]/70 ${
+                          orbitActive ? "reino-ring-listening-2" : "reino-ring-2"
+                        }`}
+                      />
+                      <span className="relative z-10 h-10 w-10 rounded-full bg-[#15130E] border border-[#D8B25E]/50 flex items-center justify-center text-[#EBD08B] group-hover:scale-105 transition-transform duration-300">
+                        <Mic className="h-4 w-4" />
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-sm font-semibold text-[#FAF8F4]">
+                        Consultor {agenteConfig.marca.titulo} disponível agora
+                      </div>
+                      <p className="text-xs text-[#A8A5AE] leading-relaxed line-clamp-2">
+                        {agenteConfig.marca.texto_orbita}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Primary Dual Actions */}
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="button"
+                      id="btn-falar-texto"
+                      onClick={() => openChat("texto")}
+                      className="reino-btn-gold flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="h-4 w-4 shrink-0" />
+                      {hasConversation
+                        ? `Retomar conversa (${messages.length})`
+                        : "Falar por texto"}
+                    </button>
+
+                    <button
+                      type="button"
+                      id="btn-falar-voz"
+                      onClick={() => openChat("voz")}
+                      className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 py-2.5 text-sm font-semibold text-[#FAF8F4] hover:border-[#D8B25E]/45 hover:bg-white/[0.09] hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-300 cursor-pointer whitespace-nowrap"
+                    >
+                      <Mic className="h-4 w-4 text-[#D8B25E] shrink-0" />
+                      Dar um oi (voz)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Minimal 3-Step Editorial Process Strip */}
+                <div className="reino-stagger-3 grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]">
+                  <div className="space-y-0.5">
+                    <span className="font-mono text-[11px] text-[#D8B25E]">01</span>
+                    <div className="text-xs font-semibold text-[#FAF8F4]">
+                      Escolha a arte
+                    </div>
+                    <p className="text-[11px] text-[#8D8A93] leading-snug">
+                      {catalogoCount} modelos prontos no catálogo
+                    </p>
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="font-mono text-[11px] text-[#D8B25E]">02</span>
+                    <div className="text-xs font-semibold text-[#FAF8F4]">
+                      Envie os dados
+                    </div>
+                    <p className="text-[11px] text-[#8D8A93] leading-snug">
+                      Texto, data, local e fotos pelo chat
+                    </p>
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="font-mono text-[11px] text-[#D8B25E]">03</span>
+                    <div className="text-xs font-semibold text-[#FAF8F4]">
+                      Receba pronto
+                    </div>
+                    <p className="text-[11px] text-[#8D8A93] leading-snug">
+                      Finalizado com direção humana
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: Whisper-Smooth Dual-Column Gliding Poster Showcase */}
+              <div className="lg:col-span-6 space-y-3 reino-stagger-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#9E9AA0]">
+                    Vitrine em movimento · passe o mouse para pausar
+                  </span>
+                  <button
+                    type="button"
+                    id="btn-explorar-catalogo-home"
+                    onClick={() => setActiveNav("catalogo")}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EBD08B] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Ver todos ({catalogoCount})
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Masked Dual-Rail Continuous Vertical Glide */}
+                <div className="reino-rail-group reino-gallery-mask relative h-[390px] sm:h-[430px] overflow-hidden grid grid-cols-2 gap-3.5 sm:gap-4">
+                  {/* Left Rail — Gliding Up */}
+                  <div className="reino-rail-up gap-3.5 sm:gap-4">
+                    {[...leftRailPosters, ...leftRailPosters].map((poster, idx) => {
+                      const numLabel = `#${String(poster.numericId).padStart(3, "0")}`;
+                      return (
+                        <button
+                          key={`left-${poster.id}-${idx}`}
+                          type="button"
+                          onClick={() =>
+                            handleOrderFromCatalog(
+                              `Oi, Reino! Escolhi o cartaz ${numLabel} da vitrine (modo só alterar dados) e quero passar os dados do meu pedido.`
+                            )
+                          }
+                          className="group reino-card relative rounded-2xl overflow-hidden text-left shrink-0 transition-all duration-500 hover:border-[#D8B25E]/55 cursor-pointer"
+                        >
+                          <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#111115]">
+                            <PosterImage
+                              modelo={poster}
+                              eager={idx < 4}
+                              className="group-hover:scale-[1.045] transition-transform duration-700 ease-out"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-black/25 pointer-events-none"
+                            />
+                            <span className="absolute top-2.5 left-2.5 rounded-lg bg-[#09090B]/80 border border-white/15 backdrop-blur-md px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAF8F4]">
+                              {numLabel}
+                            </span>
+                            <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white">
+                                Modelo {numLabel}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EBD08B]">
+                                Pedir
+                                <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Right Rail — Gliding Down */}
+                  <div className="reino-rail-down gap-3.5 sm:gap-4">
+                    {[...rightRailPosters, ...rightRailPosters].map((poster, idx) => {
+                      const numLabel = `#${String(poster.numericId).padStart(3, "0")}`;
+                      return (
+                        <button
+                          key={`right-${poster.id}-${idx}`}
+                          type="button"
+                          onClick={() =>
+                            handleOrderFromCatalog(
+                              `Oi, Reino! Escolhi o cartaz ${numLabel} da vitrine (modo só alterar dados) e quero passar os dados do meu pedido.`
+                            )
+                          }
+                          className="group reino-card relative rounded-2xl overflow-hidden text-left shrink-0 transition-all duration-500 hover:border-[#D8B25E]/55 cursor-pointer"
+                        >
+                          <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#111115]">
+                            <PosterImage
+                              modelo={poster}
+                              eager={idx < 4}
+                              className="group-hover:scale-[1.045] transition-transform duration-700 ease-out"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-black/25 pointer-events-none"
+                            />
+                            <span className="absolute top-2.5 left-2.5 rounded-lg bg-[#09090B]/80 border border-white/15 backdrop-blur-md px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAF8F4]">
+                              {numLabel}
+                            </span>
+                            <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white">
+                                Modelo {numLabel}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EBD08B]">
+                                Pedir
+                                <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Bottom Gallery CTA Bar */}
+                <button
+                  type="button"
+                  onClick={() => setActiveNav("catalogo")}
+                  className="w-full reino-card hover:border-[#D8B25E]/45 rounded-xl px-4 py-3 flex items-center justify-between gap-3 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer group"
+                >
+                  <span className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[#FAF8F4]">
+                    <LayoutGrid className="h-4 w-4 text-[#D8B25E] shrink-0" />
+                    Explorar vitrine completa com {catalogoCount} cartazes prontos
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-[#D8B25E] shrink-0 transition-transform duration-300 group-hover:translate-x-1" />
+                </button>
               </div>
             </div>
-
-            {/* Subtle Value Line */}
-            <p className="mt-3 text-xs text-[#9CA3AF] text-center max-w-md leading-relaxed">
-              {agenteConfig.cartucho.produto.o_que_e}
-            </p>
-
-            {/* Primary Dual Actions */}
-            <div className="mt-6 flex flex-col sm:flex-row gap-3 w-full max-w-[400px]">
-              <button
-                type="button"
-                onClick={() => openChat("texto")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-[14px] bg-gradient-to-br from-[#D4AF37] to-[#b89122] px-4 py-3.5 text-sm font-semibold text-[#0B0D14] hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-              >
-                <MessageSquare className="h-4 w-4 shrink-0" />
-                {hasConversation ? `Retomar conversa (${messages.length})` : "Falar por texto"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openChat("voz")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-[14px] border border-white/14 bg-white/5 px-4 py-3.5 text-sm font-semibold text-[#F5F7FA] hover:border-[#D4AF37]/45 hover:bg-white/10 active:scale-[0.98] backdrop-blur-md transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Mic className="h-4 w-4 text-[#D4AF37] shrink-0" />
-                Dar um oi (voz)
-              </button>
-            </div>
-
-            {/* Direct Link to 100-Model Poster Catalog */}
-            <button
-              type="button"
-              onClick={() => setActiveNav("catalogo")}
-              className="mt-5 inline-flex items-center gap-2 text-xs font-medium text-[#D4AF37]/90 hover:text-[#D4AF37] transition-colors cursor-pointer"
-            >
-              <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Explorar vitrine com {catalogoCount}{" "}
-                {catalogoCount === 1 ? "cartaz pronto" : "cartazes prontos"} · Modo só alterar dados
-              </span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-            </button>
           </div>
         )}
       </main>
 
-      {/* Floating Quick-Open Chat Button ("Falar com a Reino") on Catalog / Pix / Coming Soon views */}
+      {/* Floating Quick-Open Chat Button on Catalog / Pix / Coming Soon views */}
       {activeNav !== "orbital" && !drawerOpen && (
         <button
           type="button"
+          id="btn-floating-chat"
           onClick={() => openChat("texto")}
-          className="fixed bottom-12 right-5 z-20 inline-flex items-center gap-2 rounded-xl bg-[#0B0D14] border border-[#D4AF37]/50 px-4 py-2.5 text-xs font-semibold text-white shadow-xl hover:border-[#D4AF37] transition-all cursor-pointer"
+          className="reino-btn-gold fixed bottom-12 right-5 z-20 inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
         >
-          <MessageSquare className="h-3.5 w-3.5 text-[#D4AF37]" />
+          <MessageSquare className="h-3.5 w-3.5" />
           {hasConversation ? `Falar com a Reino (${messages.length})` : "Falar com a Reino"}
         </button>
       )}
 
-      {/* Quiet Footer */}
-      <footer className="px-6 py-3.5 text-center text-[11px] text-[#9CA3AF] shrink-0 z-10">
+      {/* Quiet Editorial Footer */}
+      <footer className="px-6 py-3 border-t border-white/[0.06] bg-[#09090B]/70 text-center text-[11px] text-[#7F7C85] shrink-0 z-10">
         {agenteConfig.marca.rodape}
       </footer>
 
@@ -692,71 +1016,81 @@ export function VitrineReinoView({
           type="button"
           aria-label="Minimizar atendimento"
           onClick={closeChat}
-          className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-20 transition-opacity"
+          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-20 transition-opacity"
         />
       )}
 
-      {/* Slide-Up Chat Drawer (wired to real Gemini Vendedor backend) */}
+      {/* Boutique Concierge Chat Drawer (Side panel on desktop, slide-up sheet on mobile) */}
       <section
         aria-label="Atendimento Reino Design"
-        className={`fixed inset-x-0 bottom-0 max-w-[540px] mx-auto bg-[#0B0D14]/96 border-t border-x border-[#D4AF37]/35 rounded-t-[22px] backdrop-blur-xl px-4 sm:px-5 pt-4 pb-4 z-30 flex flex-col h-[72dvh] max-h-[680px] shadow-[0_-16px_48px_rgba(0,0,0,0.65)] transition-transform duration-300 ease-out ${
-          drawerOpen ? "translate-y-0" : "translate-y-[105%] pointer-events-none"
+        className={`fixed inset-x-0 bottom-0 sm:inset-x-auto sm:right-5 sm:bottom-5 w-full sm:w-[430px] bg-[#0E0E12]/97 border-t sm:border border-[#D8B25E]/30 rounded-t-[24px] sm:rounded-2xl backdrop-blur-2xl px-4 sm:px-5 pt-4 pb-4 z-30 flex flex-col h-[78dvh] sm:h-[min(80dvh,660px)] shadow-[0_24px_70px_rgba(0,0,0,0.8)] transition-all duration-300 ease-out ${
+          drawerOpen
+            ? "translate-y-0 opacity-100"
+            : "translate-y-[108%] opacity-0 pointer-events-none"
         }`}
       >
         {/* Drawer Header */}
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/12 shrink-0">
-          <div className="min-w-0">
-            <strong className="block font-display text-sm font-semibold text-[#D4AF37] truncate">
-              Atendimento {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
-            </strong>
-            <span className="block text-[11px] text-[#9CA3AF] truncate">
-              {pausedForHuman
-                ? `Encaminhado para equipe humana · ${agenteConfig.cartucho.horario_humano.janela}`
-                : conversationClosed
-                  ? "Atendimento encerrado"
-                  : isListening
-                    ? "Ouvindo seu pedido em português..."
-                    : "Diagnóstico humanizado · texto ou voz"}
-            </span>
+        <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <ReinoMonogram className="h-8 w-8 shrink-0" />
+            <div className="min-w-0">
+              <strong className="block font-display text-sm font-semibold text-[#FAF8F4] truncate">
+                Atendimento {agenteConfig.marca.titulo} {agenteConfig.marca.subtitulo}
+              </strong>
+              <span className="flex items-center gap-1.5 text-[11px] text-[#9E9AA0] truncate">
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    pausedForHuman
+                      ? "bg-[#D8B25E]"
+                      : conversationClosed
+                        ? "bg-neutral-500"
+                        : "bg-emerald-400"
+                  }`}
+                />
+                {pausedForHuman
+                  ? `Equipe humana · ${agenteConfig.cartucho.horario_humano.janela}`
+                  : conversationClosed
+                    ? "Atendimento encerrado"
+                    : isListening
+                      ? "Ouvindo seu pedido em português..."
+                      : "Diagnóstico humanizado · texto ou voz"}
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {ttsSupported && (
               <button
                 type="button"
-                onClick={toggleVoiceReply}
-                title={
-                  voiceReplyEnabled
-                    ? "Silenciar respostas faladas"
-                    : "Ouvir respostas do consultor em áudio"
-                }
-                aria-label={
-                  voiceReplyEnabled
-                    ? "Silenciar respostas faladas"
-                    : "Ativar respostas faladas"
-                }
+                onClick={() => {
+                  const next = !voiceReplyEnabled;
+                  setVoiceReplyEnabled(next);
+                  if (!next) {
+                    try {
+                      window.speechSynthesis.cancel();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }}
+                title={voiceReplyEnabled ? "Desativar resposta falada" : "Ouvir respostas do consultor"}
+                aria-label={voiceReplyEnabled ? "Desativar voz do consultor" : "Ativar voz do consultor"}
                 className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                   voiceReplyEnabled
-                    ? "border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]"
-                    : "border-white/12 bg-white/5 text-[#9CA3AF] hover:text-white hover:border-white/25"
+                    ? "bg-[#D8B25E]/18 border-[#D8B25E]/45 text-[#EBD08B]"
+                    : "bg-white/[0.04] border-white/[0.08] text-[#9E9AA0] hover:text-white"
                 }`}
               >
-                {voiceReplyEnabled ? (
-                  <Volume2 className="h-3.5 w-3.5" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5" />
-                )}
+                {voiceReplyEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
               </button>
             )}
             {hasConversation && (
               <button
                 type="button"
-                onClick={() => {
-                  stopSpeechOutput();
-                  onResetChat();
-                }}
+                onClick={onResetChat}
                 title="Reiniciar conversa"
-                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-[#9CA3AF] hover:text-white hover:border-white/25 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-[#A19FA6] hover:text-white hover:border-white/25 transition-colors cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 Nova
@@ -766,7 +1100,7 @@ export function VitrineReinoView({
               type="button"
               onClick={closeChat}
               aria-label="Fechar janela de atendimento"
-              className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-[#9E9AA0] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -774,17 +1108,34 @@ export function VitrineReinoView({
         </div>
 
         {/* Drawer Messages */}
-        <div className="flex-1 min-h-0 overflow-y-auto py-3.5 flex flex-col gap-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto reino-scroll py-4 flex flex-col gap-2.5 pr-0.5">
           {/* Initial Welcome Greeting */}
-          <div className="self-start max-w-[85%] rounded-[14px] rounded-bl-sm bg-white/6 border border-white/12 px-3.5 py-2.5 text-sm text-[#F5F7FA] leading-relaxed">
+          <div className="self-start max-w-[88%] rounded-2xl rounded-bl-sm bg-white/[0.05] border border-white/[0.09] px-3.5 py-2.5 text-sm text-[#F5F3EE] leading-relaxed">
             {WELCOME_GREETING}
           </div>
+
+          {/* Quick Starter Chips when chat is fresh */}
+          {!hasConversation && !isThinking && !conversationClosed && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {QUICK_STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => onSendMessage(prompt)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#D8B25E]/30 bg-[#D8B25E]/[0.07] hover:bg-[#D8B25E]/[0.16] px-3 py-1.5 text-[11px] font-medium text-[#EBD08B] transition-colors cursor-pointer text-left"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
 
           {messages.map((msg) => {
             if (msg.sender === "system") {
               return (
                 <div key={msg.id} className="self-center max-w-[92%] py-1">
-                  <div className="text-[11px] text-[#D4AF37]/90 text-center px-3 py-1.5 border-y border-[#D4AF37]/20">
+                  <div className="text-[11px] text-[#EBD08B]/90 text-center px-3 py-1.5 border-y border-[#D8B25E]/20">
                     {msg.text}
                   </div>
                 </div>
@@ -797,23 +1148,23 @@ export function VitrineReinoView({
             return (
               <div
                 key={msg.id}
-                className={`max-w-[85%] rounded-[14px] px-3.5 py-2.5 text-sm leading-relaxed ${
+                className={`reino-msg-in max-w-[86%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                   isClient
-                    ? "self-end rounded-br-sm bg-[#2563EB]/28 border border-[#2563EB]/50 text-white"
+                    ? "self-end rounded-br-sm bg-[#D8B25E]/[0.16] border border-[#D8B25E]/35 text-[#FAF8F4]"
                     : isHuman
-                      ? "self-start rounded-bl-sm bg-[#D4AF37]/14 border border-[#D4AF37]/40 text-[#F5F7FA]"
-                      : "self-start rounded-bl-sm bg-white/6 border border-white/12 text-[#F5F7FA]"
+                      ? "self-start rounded-bl-sm bg-[#D8B25E]/[0.11] border border-[#D8B25E]/40 text-[#FAF8F4]"
+                      : "self-start rounded-bl-sm bg-white/[0.05] border border-white/[0.09] text-[#F5F3EE]"
                 }`}
               >
                 {isHuman && (
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#D4AF37] mb-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#EBD08B] mb-1">
                     Equipe {agenteConfig.marca.titulo}
                   </div>
                 )}
                 <p className="whitespace-pre-wrap">{msg.text}</p>
                 <div
                   className={`text-[10px] mt-1 font-mono tabular-nums text-right ${
-                    isClient ? "text-blue-200/70" : "text-[#9CA3AF]/75"
+                    isClient ? "text-[#EBD08B]/70" : "text-[#8D8A93]"
                   }`}
                 >
                   {msg.timestamp}
@@ -823,83 +1174,56 @@ export function VitrineReinoView({
           })}
 
           {isListening && (
-            <div className="self-start max-w-[85%] rounded-[14px] rounded-bl-sm bg-[#D4AF37]/12 border border-[#D4AF37]/35 px-3.5 py-2 text-xs text-[#D4AF37]">
+            <div className="self-start max-w-[85%] rounded-2xl rounded-bl-sm bg-[#D8B25E]/14 border border-[#D8B25E]/35 px-3.5 py-2 text-xs text-[#EBD08B] flex items-center gap-2">
+              <Mic className="h-3.5 w-3.5 shrink-0" />
               Tô te ouvindo... pode falar o seu pedido.
             </div>
           )}
 
           {isThinking && (
-            <div className="self-start inline-flex items-center gap-2 rounded-[14px] rounded-bl-sm bg-white/6 border border-white/12 px-3.5 py-2.5 text-xs text-[#E5E7EB]">
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:-0.24s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:-0.12s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
+            <div className="reino-msg-in self-start rounded-2xl rounded-bl-sm bg-white/[0.05] border border-white/[0.09] px-3.5 py-2.5 flex items-center gap-2">
+              <span className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#D8B25E] reino-typing-dot" />
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[#D8B25E] reino-typing-dot"
+                  style={{ animationDelay: "180ms" }}
+                />
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[#D8B25E] reino-typing-dot"
+                  style={{ animationDelay: "360ms" }}
+                />
               </span>
-              <span className="text-[#9CA3AF]">Digitando...</span>
+              <span className="text-[11px] text-[#9E9AA0]">Digitando...</span>
             </div>
           )}
 
-          {/* Smart Gold WhatsApp Closing Card on fechamento / transbordo */}
-          {isClosingReady && !isThinking && (
-            <div className="mt-1 rounded-2xl border border-[#D4AF37]/50 bg-gradient-to-br from-[#D4AF37]/15 via-[#131826]/95 to-[#0B0D14] p-4 space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#D4AF37]">
-                  Pedido pronto para fechar
-                </span>
-                <span className="font-mono text-[11px] text-amber-200/85">
-                  {precoCartazPix}
-                </span>
+          {/* Smart Closing / Handoff Card (WhatsApp + Pix 1-click) */}
+          {showClosingCard && !isThinking && (
+            <div className="reino-msg-in reino-card-gold rounded-2xl p-3.5 space-y-2.5 mt-1">
+              <div className="text-xs font-semibold text-[#EBD08B]">
+                Pronto para finalizar com a equipe {agenteConfig.marca.titulo}
               </div>
-
-              <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-1 text-xs text-[#E5E7EB]">
-                {closingNome && (
-                  <div>
-                    <span className="text-[#9CA3AF]">Nome:</span> {closingNome}
-                  </div>
-                )}
-                {detectedPosterModel && (
-                  <div>
-                    <span className="text-[#9CA3AF]">Modelo:</span> {detectedPosterModel}
-                  </div>
-                )}
-                {closingNegocio && (
-                  <div>
-                    <span className="text-[#9CA3AF]">Igreja / Negócio:</span> {closingNegocio}
-                  </div>
-                )}
-                {closingPrazo && (
-                  <div>
-                    <span className="text-[#9CA3AF]">Prazo:</span> {closingPrazo}
-                  </div>
-                )}
-                {!closingNome && !detectedPosterModel && !closingNegocio && !closingPrazo && (
-                  <div className="text-[#9CA3AF]">
-                    Resumo pronto para envio direto no WhatsApp da Reino Design.
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
+              <p className="text-[11px] text-[#A9A6AE] leading-relaxed">
+                Envie seu resumo e o comprovante do Pix ({precoCartazPix}) direto no nosso
+                WhatsApp para agilizar a entrega.
+              </p>
+              <div className="flex flex-wrap gap-2">
                 <a
-                  href={whatsappClosingUrl}
+                  href={buildWhatsAppHandoffUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#b89122] hover:brightness-110 px-4 py-2.5 text-xs font-bold text-[#0B0D14] transition-all whitespace-nowrap"
+                  className="reino-btn-gold flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap"
                 >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   Enviar no WhatsApp
+                  <ExternalLink className="h-3.5 w-3.5" />
                 </a>
                 <button
                   type="button"
                   onClick={handleCopyPix}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4AF37]/40 bg-black/50 hover:bg-white/10 px-3.5 py-2.5 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] hover:bg-white/[0.1] px-3 py-2 text-xs font-semibold text-[#FAF8F4] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  {pixCopied ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {pixCopied ? "Pix copiado!" : "Copiar Pix"}
+                  {pixCopied ? <Check className="h-3.5 w-3.5 text-[#EBD08B]" /> : <Copy className="h-3.5 w-3.5 text-[#D8B25E]" />}
+                  {pixCopied ? "Copiado!" : "Copiar Pix"}
                 </button>
               </div>
             </div>
@@ -910,21 +1234,21 @@ export function VitrineReinoView({
 
         {/* Inline Error or Voice Notice */}
         {(errorMessage || voiceNotice) && (
-          <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-3 py-2 text-xs text-[#F5F7FA] shrink-0">
-            <AlertCircle className="h-4 w-4 text-[#D4AF37] shrink-0 mt-0.5" />
+          <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#D8B25E]/35 bg-[#D8B25E]/10 px-3 py-2 text-xs text-[#FAF8F4] shrink-0">
+            <AlertCircle className="h-4 w-4 text-[#D8B25E] shrink-0 mt-0.5" />
             <span>{errorMessage || voiceNotice}</span>
           </div>
         )}
 
         {/* Drawer Input Row */}
-        <div className="pt-3 border-t border-white/12 shrink-0">
+        <div className="pt-3 border-t border-white/[0.08] shrink-0">
           {conversationClosed ? (
-            <div className="flex items-center justify-between gap-3 text-xs text-[#9CA3AF]">
+            <div className="flex items-center justify-between gap-3 text-xs text-[#9E9AA0]">
               <span>Esta conversa foi encerrada. Quer iniciar um novo pedido?</span>
               <button
                 type="button"
                 onClick={onResetChat}
-                className="rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#b89122] px-4 py-2.5 text-xs font-semibold text-[#0B0D14] hover:brightness-110 whitespace-nowrap shrink-0 transition-all"
+                className="reino-btn-gold rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Nova conversa
               </button>
@@ -943,12 +1267,12 @@ export function VitrineReinoView({
                       : "Falar pedido por voz"
                 }
                 aria-label={isListening ? "Parar captura de voz" : "Falar por voz"}
-                className={`flex items-center justify-center h-11 w-11 rounded-xl border shrink-0 transition-colors ${
+                className={`flex items-center justify-center h-11 w-11 rounded-xl border shrink-0 transition-colors cursor-pointer ${
                   isListening
-                    ? "bg-[#D4AF37] border-[#D4AF37] text-[#0B0D14]"
+                    ? "bg-[#D8B25E] border-[#D8B25E] text-[#09090B]"
                     : speechSupported
-                      ? "bg-white/6 border-white/14 text-[#D4AF37] hover:bg-white/12"
-                      : "bg-white/4 border-white/8 text-white/25 cursor-not-allowed"
+                      ? "bg-white/[0.05] border-white/[0.1] text-[#D8B25E] hover:bg-white/[0.1]"
+                      : "bg-white/[0.03] border-white/[0.06] text-white/25 cursor-not-allowed"
                 }`}
               >
                 {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -956,6 +1280,7 @@ export function VitrineReinoView({
 
               <input
                 ref={inputRef}
+                id="drawer-chat-input"
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -967,15 +1292,17 @@ export function VitrineReinoView({
                       ? "Deixe mais detalhes para a equipe..."
                       : "Conta aqui o que você precisa..."
                 }
-                className="flex-1 min-w-0 rounded-xl bg-white/6 border border-white/14 px-3.5 py-2.5 text-sm text-white placeholder:text-[#9CA3AF]/70 focus:border-[#D4AF37]/60 focus:outline-none transition-colors"
+                className="flex-1 min-w-0 rounded-xl bg-white/[0.05] border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder:text-[#7F7C85] focus:border-[#D8B25E]/60 focus:bg-white/[0.07] focus:outline-none transition-colors"
               />
 
               <button
                 type="submit"
+                id="drawer-chat-send"
                 disabled={!input.trim() || isThinking}
-                className="rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#b89122] px-4 py-2.5 text-sm font-semibold text-[#0B0D14] hover:brightness-110 disabled:opacity-40 shrink-0 transition-all cursor-pointer"
+                aria-label="Enviar mensagem"
+                className="reino-btn-gold flex items-center justify-center h-11 w-11 rounded-xl disabled:opacity-35 shrink-0 cursor-pointer"
               >
-                Enviar
+                <Send className="h-4 w-4" />
               </button>
             </form>
           )}

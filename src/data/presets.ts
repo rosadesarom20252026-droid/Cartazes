@@ -267,13 +267,32 @@ export const DEFAULT_AGENTE_CONFIG: AgenteConfig = {
   cartucho: {
     produto: {
       nome: "REINO DESIGN",
-      o_que_e: "Design, edição e workflows com IA sob direção humana.",
-      tempo_implantacao: "3 a 7 dias úteis (confirmar agenda no transbordo)",
-      formato: "Pix com conferência de comprovante antes da liberação/entrega",
+      o_que_e:
+        "Design, edição e workflows com IA sob direção humana — com vitrine de 191 cartazes prontos (modo só alterar dados) e peças sob medida.",
+      resultado:
+        "Seu evento ou marca chama atenção de verdade no feed e nos grupos de WhatsApp, com acabamento de estúdio e sem você perder horas brigando com aplicativo.",
+      para_quem:
+        "Igrejas, ministérios, organizadores de eventos, congressos, pequenos negócios e profissionais que querem visual de alto impacto com rapidez e direção humana.",
+      nao_e_para:
+        "Quem busca arte gratuita ou genérica sem padrão de qualidade.",
+      tempo_implantacao:
+        "Cartaz pronto (só alterar dados): entrega ágil após confirmar agenda e comprovante; projetos sob medida: 3 a 7 dias úteis.",
+      preco: {
+        cartaz_pronto_modo_alterar_dados: "R$ 115,00 no Pix (mantém a arte escolhida na vitrine e ajusta título, data, horário, local, nomes e fotos)",
+        projeto_sob_medida: "Sob orçamento após entender a demanda e o prazo",
+      },
+      formato:
+        "Pix (chave 51996007496) com conferência de comprovante antes da liberação/entrega final.",
+      condicoes_comerciais: {
+        pagamento: "Pix com conferência de comprovante antes da entrega",
+        modo_alterar_dados: "Inclui troca de textos, data, horário, local e fotos mantendo a direção visual original do modelo",
+      },
       politica_preco: "abrir_apos_diagnostico",
     },
     proximo_passo: {
       tipo: "transbordo_fechamento",
+      instrucao:
+        "Se o cliente já escolheu um modelo (#XXX) na vitrine, comemore a escolha com naturalidade e confirme qual o evento, a data e se já tem os textos/fotos em mãos (sempre 1 pergunta por turno). Quando ele confirmar os dados e interesse real, informe o valor (R$ 115,00 no Pix para modelo pronto) e a chave Pix 51996007496, oriente a enviar o comprovante e os materiais no WhatsApp da equipe e acione notificar_humano.",
       campos_minimos: [
         "nome",
         "nicho_ou_empresa",
@@ -283,6 +302,50 @@ export const DEFAULT_AGENTE_CONFIG: AgenteConfig = {
     },
     horario_humano: {
       janela: "seg a sex, 9h às 18h (follow-up até sáb 12h)",
+      fora_do_horario:
+        "Avisar com carinho que já deixou o resumo completo anotado pro designer e que a equipe responde logo no próximo horário útil.",
+    },
+    dores_comuns: [
+      {
+        dor: "tento fazer no Canva mas fica com cara amadora",
+        resposta:
+          "Acontece demais. O modelo pronto da vitrine resolve isso na hora: você já parte de uma direção de estúdio e a gente só encaixa os dados e fotos do seu evento.",
+      },
+      {
+        dor: "preciso de um cartaz bonito rápido porque o evento já tá chegando",
+        resposta:
+          "É justamente pra isso que criamos o modo só alterar dados — escolhendo um dos 191 modelos da vitrine, o acabamento já tá pronto e agiliza muito a entrega.",
+      },
+      {
+        dor: "não sei qual modelo escolher para meu culto ou evento",
+        resposta:
+          "Fica tranquilo, eu te ajudo a escolher. Me diz qual é o tipo de evento e o clima que você imagina (mais solene, jovem, congresso ou celebração) que eu te direciono.",
+      },
+    ],
+    objecoes: [
+      {
+        objecao: "tá caro / consigo desconto",
+        resposta:
+          "Entendo olhar o investimento. No modo só alterar dados você leva um cartaz com acabamento de direção humana por R$ 115,00 no Pix — bem abaixo de criar uma campanha do zero. Não consigo liberar desconto sem autorização, mas se quiser posso chamar o responsável.",
+      },
+      {
+        objecao: "vou pensar / vou falar com o pastor ou equipe",
+        resposta:
+          "Super justo, faz todo sentido alinhar com a equipe. Quer que eu deixe o número do modelo anotado aqui pra quando vocês decidirem ficar fácil de retomar?",
+      },
+      {
+        objecao: "quero mudar muita coisa no layout do cartaz",
+        resposta:
+          "No modo só alterar dados a gente mantém a estrutura original pra ficar rápido e com valor fixo. Se quiser mudar a composição toda, dá pra fazer sob medida também — me conta o que você imagina alterar?",
+      },
+    ],
+    provas: {
+      fatos_reais: [
+        "Vitrine com 191 modelos prontos de cartazes com direção visual humana",
+        "Atendimento consultivo direto sem robô de menu numérico",
+      ],
+      prova_alternativa:
+        "Convidar o cliente a abrir a aba Catálogo aqui na vitrine para ampliar qualquer um dos 191 modelos reais.",
     },
     limites: {
       nao_promete: [
@@ -290,6 +353,33 @@ export const DEFAULT_AGENTE_CONFIG: AgenteConfig = {
         "prazo fechado sem confirmar agenda",
         "desconto sem autorização",
       ],
+      escalar_para_humano: [
+        "cliente pronto para fechar pedido de cartaz e enviar comprovante/fotos",
+        "pedido de desconto",
+        "prazo urgente para o mesmo dia",
+        "projeto personalizado fora do modo só alterar dados",
+        "dúvida técnica fora da base",
+      ],
+    },
+    follow_up_config: {
+      janela_disparo: "seg a sex 09:00-18:00, sab 09:00-12:00",
+      max_baloes_por_toque: 1,
+      toques: [
+        {
+          numero: 1,
+          atraso: "20h (dentro janela 24h)",
+          tipo: "texto_livre",
+          objetivo: "retomar_modelo_escolhido",
+        },
+        {
+          numero: 2,
+          atraso: "4 dias",
+          tipo: "template_aprovado",
+          objetivo: "encerramento_elegante",
+        },
+      ],
+      recontato_dias: 90,
+      parar_se: ["lead_respondeu", "fechou", "humano_assumiu", "opt_out"],
     },
   },
 };

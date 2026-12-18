@@ -13,8 +13,20 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
 
+function getGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || "").trim();
+}
+
+function getGroqApiKey(): string {
+  return (process.env.Groq || process.env.GROQ_API_KEY || process.env.groq || "").trim();
+}
+
+function getOpenAiApiKey(): string {
+  return (process.env.Ope || process.env.OPENAI_API_KEY || process.env.openai || "").trim();
+}
+
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getGeminiApiKey();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY não configurada no servidor.");
   }
@@ -22,6 +34,12 @@ function getGeminiClient() {
     apiKey,
     httpOptions: { headers: { "User-Agent": "aistudio-build" } },
   });
+}
+
+function stripJsonFences(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
 }
 
 interface IncomingHistoryMessage {
@@ -150,32 +168,139 @@ function nullableString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-async function createInteractionWithFallback<T>(
-  fn: (model: string, isGemini4: boolean) => Promise<T>
-): Promise<T> {
-  const models: Array<{ model: string; isGemini4: boolean }> = [
-    { model: "gemini-3.5-flash-lite", isGemini4: false },
-    { model: "gemini-4-hydrogen", isGemini4: true },
-  ];
+async function callOpenAiCompatibleProvider(options: {
+  url: string;
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  userInput: string;
+  jsonMode: boolean;
+  temperature?: number;
+}): Promise<string> {
+  const res = await fetch(options.url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: options.model,
+      temperature: options.temperature ?? 0.35,
+      ...(options.jsonMode ? { response_format: { type: "json_object" } } : {}),
+      messages: [
+        { role: "system", content: options.systemInstruction },
+        { role: "user", content: options.userInput },
+      ],
+    }),
+  });
 
-  let lastErr: unknown;
-  for (let i = 0; i < models.length; i++) {
-    const { model, isGemini4 } = models[i];
-    try {
-      return await fn(model, isGemini4);
-    } catch (err: unknown) {
-      lastErr = err;
-      const status = (err as { status?: number })?.status;
-      const msg = err instanceof Error ? err.message : "";
-      const isOverloaded =
-        status === 503 || /\b503\b|high demand|overloaded/i.test(msg);
-      if (!isOverloaded || i === models.length - 1) {
-        throw err;
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} (${options.model}): ${errText.slice(0, 180)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content?.trim();
+  if (!content) {
+    throw new Error(`Resposta vazia do modelo ${options.model}.`);
+  }
+  return content;
+}
+
+async function generateWithFallback(options: {
+  systemInstruction: string;
+  userInput: string;
+  jsonSchema?: Record<string, unknown>;
+  temperature?: number;
+}): Promise<{ text: string; provider: "gemini" | "groq" | "openai" }> {
+  const errors: string[] = [];
+
+  // 1. Primary: Gemini (tries 3.5-flash-lite then 4-hydrogen)
+  if (getGeminiApiKey()) {
+    const ai = getGeminiClient();
+    const geminiModels: Array<{ model: string; isGemini4: boolean }> = [
+      { model: "gemini-3.5-flash-lite", isGemini4: false },
+      { model: "gemini-4-hydrogen", isGemini4: true },
+    ];
+    for (const { model, isGemini4 } of geminiModels) {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: options.userInput,
+          system_instruction: options.systemInstruction,
+          ...(isGemini4
+            ? { generation_config: { thinking_level: "low" } }
+            : {}),
+          ...(options.jsonSchema
+            ? {
+                response_format: {
+                  type: "text",
+                  mime_type: "application/json",
+                  schema: options.jsonSchema,
+                },
+              }
+            : {}),
+          store: false,
+        });
+        const text = interaction.output_text?.trim();
+        if (text) return { text, provider: "gemini" };
+      } catch (err: unknown) {
+        errors.push(`Gemini(${model}): ${err instanceof Error ? err.message : String(err)}`);
       }
-      await new Promise((r) => setTimeout(r, 500));
     }
   }
-  throw lastErr;
+
+  // 2. Fallback: Groq (fast llama-3.3-70b-versatile)
+  const groqKey = getGroqApiKey();
+  if (groqKey) {
+    try {
+      const schemaNote = options.jsonSchema
+        ? `\n\nRESPONDA APENAS EM JSON VÁLIDO seguindo exatamente este schema:\n${JSON.stringify(options.jsonSchema)}`
+        : "";
+      const text = await callOpenAiCompatibleProvider({
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        apiKey: groqKey,
+        model: "llama-3.3-70b-versatile",
+        systemInstruction: options.systemInstruction + schemaNote,
+        userInput: options.userInput,
+        jsonMode: Boolean(options.jsonSchema),
+        temperature: options.temperature ?? 0.35,
+      });
+      return { text, provider: "groq" };
+    } catch (err: unknown) {
+      errors.push(`Groq: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 3. Fallback: OpenAI (gpt-4o-mini)
+  const openaiKey = getOpenAiApiKey();
+  if (openaiKey) {
+    try {
+      const schemaNote = options.jsonSchema
+        ? `\n\nRESPONDA APENAS EM JSON VÁLIDO seguindo exatamente este schema:\n${JSON.stringify(options.jsonSchema)}`
+        : "";
+      const text = await callOpenAiCompatibleProvider({
+        url: "https://api.openai.com/v1/chat/completions",
+        apiKey: openaiKey,
+        model: "gpt-4o-mini",
+        systemInstruction: options.systemInstruction + schemaNote,
+        userInput: options.userInput,
+        jsonMode: Boolean(options.jsonSchema),
+        temperature: options.temperature ?? 0.35,
+      });
+      return { text, provider: "openai" };
+    } catch (err: unknown) {
+      errors.push(`OpenAI: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(
+    errors.length > 0
+      ? `Nenhum provedor de IA respondeu agora (${errors[0]}).`
+      : "Nenhuma chave de IA configurada (GEMINI_API_KEY, Groq ou Ope)."
+  );
 }
 
 async function startServer() {
@@ -334,6 +459,16 @@ async function startServer() {
     }
   );
 
+  app.get("/api/vendedor/status", (_req, res) => {
+    res.json({
+      providers: {
+        gemini: Boolean(getGeminiApiKey()),
+        groq: Boolean(getGroqApiKey()),
+        openai: Boolean(getOpenAiApiKey()),
+      },
+    });
+  });
+
   app.post("/api/vendedor/chat", async (req, res) => {
     try {
       const body = (req.body || {}) as ChatRequestBody;
@@ -385,27 +520,14 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
           ? `HISTÓRICO DA CONVERSA NO WHATSAPP:\n${transcriptLines.join("\n")}\n\nNOVA MENSAGEM DO CLIENTE:\nCliente: ${clientMessage}\n\nGere a resposta do próximo turno do Vendedor em JSON.`
           : `PRIMEIRA MENSAGEM DO CLIENTE NO WHATSAPP:\nCliente: ${clientMessage}\n\nGere a resposta do primeiro turno do Vendedor em JSON.`;
 
-      const ai = getGeminiClient();
-      const interaction = await createInteractionWithFallback((model, isGemini4) =>
-        ai.interactions.create({
-          model,
-          input: userInput,
-          system_instruction: systemInstruction,
-          ...(isGemini4
-            ? { generation_config: { thinking_level: "low" } }
-            : model === "gemini-2.5-flash"
-              ? { generation_config: { temperature: 0.3 } }
-              : {}),
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: VENDEDOR_RESPONSE_SCHEMA,
-          },
-          store: false,
-        })
-      );
+      const result = await generateWithFallback({
+        systemInstruction,
+        userInput,
+        jsonSchema: VENDEDOR_RESPONSE_SCHEMA,
+        temperature: 0.35,
+      });
 
-      const rawText = interaction.output_text?.trim();
+      const rawText = stripJsonFences(result.text);
       if (!rawText) {
         res.status(502).json({ error: "O modelo retornou uma resposta vazia." });
         return;
@@ -462,6 +584,7 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
         dados_coletados,
         acao_sistema: parsed.acao_sistema || "responder",
         motivo_acao: typeof parsed.motivo_acao === "string" ? parsed.motivo_acao : "",
+        provider_used: result.provider,
       };
 
       res.json({
@@ -469,7 +592,7 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
         auditoria,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Erro interno ao consultar o Gemini.";
+      const message = err instanceof Error ? err.message : "Erro interno ao consultar a IA.";
       const status =
         typeof (err as { status?: number })?.status === "number"
           ? (err as { status: number }).status
@@ -509,24 +632,19 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
           ? `Histórico até agora:\n${transcriptLines.join("\n")}\n\nEscreva apenas a próxima mensagem curta que você enviaria no WhatsApp como cliente (1 a 2 frases naturais em português do Brasil, sem aspas).`
           : `Escreva apenas a primeira mensagem curta que você enviaria no WhatsApp para essa empresa (1 frase natural em português do Brasil, sem aspas).`;
 
-      const ai = getGeminiClient();
-      const interaction = await createInteractionWithFallback((model, isGemini4) =>
-        ai.interactions.create({
-          model,
-          input: prompt,
-          system_instruction: `Você está simulando um cliente real brasileiro conversando pelo WhatsApp com uma empresa.\nPerfil deste cliente: ${persona}.\nContexto da empresa que você está chamando:\n${cartuchoStr}\n\nEscreva como uma pessoa comum no WhatsApp: curto, natural, sem formalidade excessiva. Retorne apenas o texto da mensagem do cliente.`,
-          ...(isGemini4 ? { generation_config: { thinking_level: "low" } } : {}),
-          store: false,
-        })
-      );
+      const result = await generateWithFallback({
+        systemInstruction: `Você está simulando um cliente real brasileiro conversando pelo WhatsApp com uma empresa.\nPerfil deste cliente: ${persona}.\nContexto da empresa que você está chamando:\n${cartuchoStr}\n\nEscreva como uma pessoa comum no WhatsApp: curto, natural, sem formalidade excessiva. Retorne apenas o texto da mensagem do cliente.`,
+        userInput: prompt,
+        temperature: 0.65,
+      });
 
-      const text = (interaction.output_text || "").trim().replace(/^["']|["']$/g, "");
+      const text = result.text.trim().replace(/^["']|["']$/g, "");
       if (!text) {
         res.status(502).json({ error: "Não foi possível gerar uma mensagem de cliente." });
         return;
       }
 
-      res.json({ message: text });
+      res.json({ message: text, provider_used: result.provider });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Erro ao simular mensagem do cliente.";
       res.status(500).json({ error: message });
@@ -647,27 +765,14 @@ Responda EXCLUSIVAMENTE em JSON válido conforme o schema solicitado (baloes, et
           }\n`
         : "";
 
-      const ai = getGeminiClient();
-      const interaction = await createInteractionWithFallback((model, isGemini4) =>
-        ai.interactions.create({
-          model,
-          input: `TRANSCRIÇÃO COMPLETA DA CONVERSA DE WHATSAPP:\n\n${transcript}\n\nDevolva apenas o JSON da auditoria comercial.`,
-          system_instruction: `${auditorPrompt}${cartuchoContext}\nRegras estritas:\n- fechamento_final deve ser sempre "pendente".\n- sugestao_toque_1 deve ter no máximo 200 caracteres.\n- Não invente fatos ausentes da transcrição; use null quando não houver evidência clara.`,
-          ...(isGemini4
-            ? { generation_config: { thinking_level: "low" } }
-            : model === "gemini-2.5-flash"
-              ? { generation_config: { temperature: 0.2 } }
-              : {}),
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: AUDITOR_RESPONSE_SCHEMA,
-          },
-          store: false,
-        })
-      );
+      const result = await generateWithFallback({
+        systemInstruction: `${auditorPrompt}${cartuchoContext}\nRegras estritas:\n- fechamento_final deve ser sempre "pendente".\n- sugestao_toque_1 deve ter no máximo 200 caracteres.\n- Não invente fatos ausentes da transcrição; use null quando não houver evidência clara.`,
+        userInput: `TRANSCRIÇÃO COMPLETA DA CONVERSA DE WHATSAPP:\n\n${transcript}\n\nDevolva apenas o JSON da auditoria comercial.`,
+        jsonSchema: AUDITOR_RESPONSE_SCHEMA,
+        temperature: 0.2,
+      });
 
-      const rawText = interaction.output_text?.trim();
+      const rawText = stripJsonFences(result.text);
       if (!rawText) {
         res.status(502).json({ error: "O auditor retornou uma resposta vazia." });
         return;

@@ -1,21 +1,38 @@
 @import "tailwindcss";
 
 @theme {
+  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --reino-bg: #08080a;
+  --reino-surface: #111115;
+  --reino-surface-2: #17171d;
+  --reino-ink: #f5f3ee;
+  --reino-muted: #9e9aa0;
+  --reino-gold: #d8b25e;
+  --reino-gold-bright: #ebd08b;
+  --reino-gold-deep: #a9812e;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     color: #111827;
-    background-color: #f7f8f9;
+    background-color: #08080a;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  font-variation-settings: "opsz" 48, "SOFT" 50;
 }
 
 .whatsapp-wallpaper {
@@ -24,11 +41,207 @@
   background-size: 20px 20px;
 }
 
+/* Atelier Obsidian Canvas with calm ambient warmth & tactile film grain */
 .reino-obsidian-bg {
-  background-color: #0b0d14;
+  background-color: #08080a;
   background-image:
-    radial-gradient(circle at 50% 34%, rgba(37, 99, 235, 0.18), transparent 45%),
-    radial-gradient(circle at 50% 34%, rgba(212, 175, 55, 0.1), transparent 60%);
+    radial-gradient(ellipse 64% 48% at 78% 12%, rgba(216, 178, 94, 0.11), transparent 62%),
+    radial-gradient(ellipse 52% 44% at 14% 88%, rgba(169, 129, 46, 0.07), transparent 64%),
+    linear-gradient(180deg, #0b0b0e 0%, #08080a 52%, #060608 100%);
+}
+
+.reino-grain::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Slow ambient light clouds — gentle, hypnotic studio atmosphere */
+@keyframes reino-ambient-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(-42px, 28px, 0) scale(1.08);
+    opacity: 0.62;
+  }
+}
+
+@keyframes reino-ambient-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translate3d(38px, -32px, 0) scale(1.1);
+    opacity: 0.5;
+  }
+}
+
+.reino-ambient-a {
+  animation: reino-ambient-drift-a 20s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.reino-ambient-b {
+  animation: reino-ambient-drift-b 26s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.reino-card {
+  background: linear-gradient(180deg, rgba(24, 24, 30, 0.88) 0%, rgba(14, 14, 18, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 50px -24px rgba(0, 0, 0, 0.8);
+}
+
+.reino-card-gold {
+  background: linear-gradient(160deg, rgba(31, 27, 19, 0.9) 0%, rgba(15, 14, 18, 0.96) 58%, rgba(22, 19, 14, 0.94) 100%);
+  border: 1px solid rgba(216, 178, 94, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 208, 139, 0.16),
+    0 24px 60px -24px rgba(0, 0, 0, 0.85);
+}
+
+/* Tactile Champagne Gold Button with gentle periodic specular sheen */
+@keyframes reino-sheen {
+  0%, 72%, 100% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  88% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@layer components {
+  .reino-btn-gold {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(135deg, #ebd08b 0%, #d8b25e 48%, #b98d34 100%);
+    color: #0b0a08;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 252, 240, 0.48),
+      0 12px 30px -12px rgba(216, 178, 94, 0.46);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 240ms ease,
+      box-shadow 240ms ease;
+  }
+
+  .reino-btn-gold::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 42%;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 253, 245, 0.42) 50%,
+      transparent 100%
+    );
+    transform: translateX(-140%) skewX(-18deg);
+    animation: reino-sheen 7.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    pointer-events: none;
+  }
+
+  .reino-btn-gold:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 252, 240, 0.58),
+      0 16px 34px -10px rgba(216, 178, 94, 0.6);
+  }
+
+  .reino-btn-gold:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Silky Vertical Dual-Rail Gallery Glide (pauses cleanly on hover) */
+@keyframes reino-glide-up {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+@keyframes reino-glide-down {
+  0% {
+    transform: translate3d(0, -50%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.reino-gallery-mask {
+  mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%);
+}
+
+.reino-rail-up {
+  display: flex;
+  flex-direction: column;
+  animation: reino-glide-up 38s linear infinite;
+  will-change: transform;
+}
+
+.reino-rail-down {
+  display: flex;
+  flex-direction: column;
+  animation: reino-glide-down 44s linear infinite;
+  will-change: transform;
+}
+
+.reino-rail-group:hover .reino-rail-up,
+.reino-rail-group:hover .reino-rail-down,
+.reino-rail-group:focus-within .reino-rail-up,
+.reino-rail-group:focus-within .reino-rail-down {
+  animation-play-state: paused;
+}
+
+/* Breathing Concierge Halo */
+@keyframes reino-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.85;
+  }
+}
+
+.reino-breathe {
+  animation: reino-breathe 4.4s ease-in-out infinite;
+}
+
+/* Refined custom scrollbar for gallery & drawer */
+.reino-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.reino-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.reino-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+.reino-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(216, 178, 94, 0.42);
 }
 
 @keyframes reino-spin {
@@ -49,52 +262,112 @@
   }
 }
 
-@keyframes reino-marquee {
+@keyframes reino-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes reino-fade-up {
   from {
-    transform: translateX(0%);
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
   }
   to {
-    transform: translateX(-50%);
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes reino-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes reino-msg-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes reino-dot-pulse {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2.5px);
   }
 }
 
 .reino-ring-1 {
-  animation: reino-spin 18s linear infinite;
+  animation: reino-spin 22s linear infinite;
 }
 
 .reino-ring-2 {
-  animation: reino-spin-reverse 13s linear infinite;
-}
-
-.reino-ring-3 {
-  animation: reino-spin 9s linear infinite;
+  animation: reino-spin-reverse 15s linear infinite;
 }
 
 .reino-ring-listening-1 {
-  animation: reino-spin 6s linear infinite;
+  animation: reino-spin 5.5s linear infinite;
 }
 
 .reino-ring-listening-2 {
-  animation: reino-spin-reverse 4.5s linear infinite;
+  animation: reino-spin-reverse 4s linear infinite;
 }
 
-.reino-ring-listening-3 {
-  animation: reino-spin 3.2s linear infinite;
+.reino-shimmer {
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.03) 8%,
+    rgba(216, 178, 94, 0.08) 22%,
+    rgba(255, 255, 255, 0.03) 36%
+  );
+  background-size: 200% 100%;
+  animation: reino-shimmer 1.6s ease-in-out infinite;
 }
 
-.reino-marquee-mask {
-  mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
-  -webkit-mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+.reino-fade-up {
+  animation: reino-fade-up 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.reino-marquee-track {
-  display: flex;
-  width: max-content;
-  animation: reino-marquee 26s linear infinite;
+.reino-stagger-1 {
+  animation: reino-fade-up 520ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
 }
 
-.reino-marquee-track:hover {
-  animation-play-state: paused;
+.reino-stagger-2 {
+  animation: reino-fade-up 560ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+.reino-stagger-3 {
+  animation: reino-fade-up 600ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+}
+
+.reino-modal-in {
+  animation: reino-modal-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reino-msg-in {
+  animation: reino-msg-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reino-typing-dot {
+  animation: reino-dot-pulse 1.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

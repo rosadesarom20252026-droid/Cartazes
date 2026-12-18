@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   MessageSquare,
   FileJson2,
@@ -67,7 +67,25 @@ function loadCartuchos(): CartuchoRecord[] {
     const raw = localStorage.getItem(STORAGE_KEYS.cartuchos);
     if (!raw) return DEFAULT_CARTUCHOS;
     const parsed = JSON.parse(raw) as CartuchoRecord[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_CARTUCHOS;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CARTUCHOS;
+    return parsed.map((c) => {
+      if (c.id === "reino-design-vitrine" && (!c.data.dores_comuns || c.data.dores_comuns.length === 0)) {
+        return {
+          ...c,
+          data: {
+            ...DEFAULT_AGENTE_CONFIG.cartucho,
+            ...c.data,
+            produto: { ...DEFAULT_AGENTE_CONFIG.cartucho.produto, ...c.data.produto },
+            proximo_passo: { ...DEFAULT_AGENTE_CONFIG.cartucho.proximo_passo, ...c.data.proximo_passo },
+            dores_comuns: DEFAULT_AGENTE_CONFIG.cartucho.dores_comuns,
+            objecoes: DEFAULT_AGENTE_CONFIG.cartucho.objecoes,
+            provas: DEFAULT_AGENTE_CONFIG.cartucho.provas,
+            follow_up_config: DEFAULT_AGENTE_CONFIG.cartucho.follow_up_config,
+          },
+        };
+      }
+      return c;
+    });
   } catch {
     return DEFAULT_CARTUCHOS;
   }
@@ -91,6 +109,8 @@ function loadAgenteConfig(): AgenteConfig {
       const parsed = JSON.parse(raw) as Partial<AgenteConfig>;
       if (parsed && parsed.marca && parsed.api && parsed.cartucho) {
         const storedPix = (parsed.marca.pix_chave || "").trim();
+        const needsEnrich =
+          !parsed.cartucho.dores_comuns || parsed.cartucho.dores_comuns.length === 0;
         return {
           ...parsed,
           marca: {
@@ -101,6 +121,21 @@ function loadAgenteConfig(): AgenteConfig {
                 ? DEFAULT_AGENTE_CONFIG.marca.pix_chave
                 : storedPix,
           },
+          cartucho: needsEnrich
+            ? {
+                ...DEFAULT_AGENTE_CONFIG.cartucho,
+                ...parsed.cartucho,
+                produto: { ...DEFAULT_AGENTE_CONFIG.cartucho.produto, ...parsed.cartucho.produto },
+                proximo_passo: {
+                  ...DEFAULT_AGENTE_CONFIG.cartucho.proximo_passo,
+                  ...parsed.cartucho.proximo_passo,
+                },
+                dores_comuns: DEFAULT_AGENTE_CONFIG.cartucho.dores_comuns,
+                objecoes: DEFAULT_AGENTE_CONFIG.cartucho.objecoes,
+                provas: DEFAULT_AGENTE_CONFIG.cartucho.provas,
+                follow_up_config: DEFAULT_AGENTE_CONFIG.cartucho.follow_up_config,
+              }
+            : parsed.cartucho,
         } as AgenteConfig;
       }
     }
@@ -156,7 +191,6 @@ export default function App() {
   const [isSimulatingClient, setIsSimulatingClient] = useState(false);
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const typingSeqRef = useRef(0);
 
   const activeCartucho =
     cartuchos.find((c) => c.id === activeCartuchoId) || cartuchos[0];
@@ -215,7 +249,6 @@ export default function App() {
   };
 
   const resetChat = (targetCartuchoId?: string) => {
-    typingSeqRef.current += 1;
     if (targetCartuchoId) {
       setActiveCartuchoId(targetCartuchoId);
     }
@@ -226,7 +259,6 @@ export default function App() {
     setTurnCount(0);
     setPausedForHuman(false);
     setConversationClosed(false);
-    setIsThinking(false);
     setErrorMessage(null);
   };
 
@@ -420,20 +452,17 @@ export default function App() {
       }
 
       const turnResult = data as AgentTurnResult;
-      const seqId = ++typingSeqRef.current;
       const nextTurnCount = turnCount + 1;
+      setLastTurn(turnResult);
+      setTurnCount(nextTurnCount);
 
-      // Deliver multi-bubble sequence with natural proportional WhatsApp typing rhythm
-      const calcTypingDelayMs = (bubble: string) =>
-        Math.min(2300, Math.max(700, Math.round(420 + bubble.length * 24)));
-
+      // Deliver multi-bubble sequence with realistic human WhatsApp typing cadence
       let runningMessages = [...updatedHistory];
       for (let i = 0; i < turnResult.baloes.length; i++) {
-        if (typingSeqRef.current !== seqId) return;
         const bubbleText = turnResult.baloes[i];
         if (i > 0) {
-          await new Promise((r) => setTimeout(r, calcTypingDelayMs(bubbleText)));
-          if (typingSeqRef.current !== seqId) return;
+          const humanDelay = Math.min(1150, Math.max(580, bubbleText.length * 9));
+          await new Promise((r) => setTimeout(r, humanDelay));
         }
         const agentMsg: ChatMessage = {
           id: createId("msg"),
@@ -451,10 +480,6 @@ export default function App() {
         runningMessages = [...runningMessages, agentMsg];
         setMessages(runningMessages);
       }
-
-      if (typingSeqRef.current !== seqId) return;
-      setLastTurn(turnResult);
-      setTurnCount(nextTurnCount);
 
       let nextPaused = false;
       let nextClosed = false;
@@ -713,18 +738,29 @@ export default function App() {
   }
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200">
+    <div className="flex flex-col h-full bg-[#0D0D11] text-[#E5E3DC] border-r border-white/[0.08]">
       {/* Brand Mark */}
-      <div className="flex items-center justify-between px-5 h-14 border-b border-slate-200 shrink-0">
-        <span className="font-display text-sm font-bold tracking-[0.14em] text-slate-900 whitespace-nowrap">
-          {agenteConfig.marca.titulo}{" "}
-          <span className="font-medium text-slate-500">{agenteConfig.marca.subtitulo}</span>
-        </span>
+      <div className="flex items-center justify-between px-5 h-14 border-b border-white/[0.08] shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("vitrine");
+            setMobileMenuOpen(false);
+          }}
+          className="flex items-baseline gap-2 text-left whitespace-nowrap cursor-pointer"
+        >
+          <span className="font-display text-sm font-bold tracking-[0.18em] text-[#FAF8F4]">
+            {agenteConfig.marca.titulo}
+          </span>
+          <span className="text-[10px] font-medium tracking-[0.22em] text-[#D8B25E] uppercase">
+            {agenteConfig.marca.subtitulo}
+          </span>
+        </button>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="Fechar menu"
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900"
+          className="lg:hidden p-1.5 text-[#9E9AA0] hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
@@ -743,10 +779,10 @@ export default function App() {
                 setActiveTab(item.id);
                 setMobileMenuOpen(false);
               }}
-              className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
                 active
-                  ? "bg-[#0F7A5A]/10 text-[#0F7A5A]"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-[#D8B25E]/15 text-[#EBD08B] border border-[#D8B25E]/30"
+                  : "text-[#A19FA6] border border-transparent hover:bg-white/[0.05] hover:text-[#FAF8F4]"
               }`}
             >
               <span className="flex items-center gap-2.5">
@@ -754,7 +790,7 @@ export default function App() {
                 {item.label}
               </span>
               {item.id === "historico" && sessions.length > 0 && (
-                <span className="font-mono text-xs tabular-nums text-slate-400">
+                <span className="font-mono text-[11px] tabular-nums text-[#8D8A93]">
                   {sessions.length}
                 </span>
               )}
@@ -764,13 +800,15 @@ export default function App() {
       </nav>
 
       {/* Active Cartridge Selector */}
-      <div className="flex-1 overflow-y-auto border-t border-slate-200 px-3 py-4 space-y-2">
+      <div className="flex-1 overflow-y-auto reino-scroll border-t border-white/[0.08] px-3 py-4 space-y-2">
         <div className="flex items-center justify-between px-2">
-          <span className="text-xs font-medium text-slate-500">Cartuchos ativos</span>
+          <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8D8A93]">
+            Cartuchos ativos
+          </span>
           <button
             type="button"
             onClick={() => handleCreateCartucho()}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#0F7A5A] hover:underline whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#D8B25E] hover:text-[#EBD08B] whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             Novo
@@ -786,27 +824,27 @@ export default function App() {
             return (
               <div
                 key={item.id}
-                className={`group flex items-start justify-between gap-1 rounded-lg px-2.5 py-2 transition-colors ${
+                className={`group flex items-start justify-between gap-1 rounded-xl px-2.5 py-2 transition-colors ${
                   isSelected
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-700 hover:bg-slate-100"
+                    ? "bg-white/[0.09] text-white border border-white/[0.12]"
+                    : "text-[#A19FA6] border border-transparent hover:bg-white/[0.04]"
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => handleSelectCartucho(item.id)}
-                  className="flex-1 text-left min-w-0"
+                  className="flex-1 text-left min-w-0 cursor-pointer"
                 >
                   <div
                     className={`text-xs font-semibold truncate ${
-                      isSelected ? "text-white" : "text-slate-900"
+                      isSelected ? "text-[#FAF8F4]" : "text-[#D1CFD6]"
                     }`}
                   >
                     {item.label}
                   </div>
                   <div
                     className={`text-[11px] truncate mt-0.5 ${
-                      isSelected ? "text-slate-300" : "text-slate-500"
+                      isSelected ? "text-[#D8B25E]" : "text-[#7A7780]"
                     }`}
                   >
                     {item.data.produto.politica_preco}
@@ -819,10 +857,10 @@ export default function App() {
                     type="button"
                     onClick={() => handleDeleteCustomCartucho(item.id)}
                     aria-label={`Excluir ${item.label}`}
-                    className={`p-1 opacity-0 group-hover:opacity-100 transition-opacity ${
+                    className={`p-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer ${
                       isSelected
-                        ? "text-slate-300 hover:text-white"
-                        : "text-slate-400 hover:text-red-600"
+                        ? "text-[#9E9AA0] hover:text-white"
+                        : "text-[#7A7780] hover:text-red-400"
                     }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -835,14 +873,14 @@ export default function App() {
       </div>
 
       {/* Sidebar Footer Action */}
-      <div className="border-t border-slate-200 p-3 shrink-0">
+      <div className="border-t border-white/[0.08] p-3 shrink-0">
         <button
           type="button"
           onClick={handleDownloadZip}
           disabled={isDownloadingZip}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap transition-colors"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 py-2 text-xs font-medium text-[#E5E3DC] hover:border-[#D8B25E]/45 hover:bg-white/[0.08] disabled:opacity-50 whitespace-nowrap transition-all cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 shrink-0" />
+          <Download className="h-3.5 w-3.5 shrink-0 text-[#D8B25E]" />
           {isDownloadingZip ? "Gerando ZIP..." : "Baixar projeto (.zip)"}
         </button>
       </div>
